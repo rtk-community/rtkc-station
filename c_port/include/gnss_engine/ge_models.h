@@ -161,5 +161,15 @@ double ge_antenna_receiver_correction(const ge_antenna_model *a, gc_constellatio
                                       double el);
 double ge_antenna_satellite_correction(const ge_antenna_model *a, gc_constellation sys, uint8_t band,
                                        const double sat[3], const double rcv[3], const double sun[3]);
+/* Variation SEULE du centre de phase d'une antenne de satellite (m, à AJOUTER à la distance calculée),
+ * pour la fréquence `key`, sans le décalage fixe. ANTEX 1.4 § 3 : distance observée = distance au centre
+ * de phase moyen + variation(nadir, azimut). Nadir : angle entre la direction du centre de la Terre et
+ * celle du récepteur. Azimut (motif qui en dépend seulement) : de l'axe y vers l'axe x du satellite. 0 si
+ * la table n'a pas de motif pour `key`. `sun` : position du Soleil (m, repère terrestre). */
+double ge_antenna_satellite_variation(const ge_antenna_model *a, ge_ant_key key, const double sat[3],
+                                      const double rcv[3], const double sun[3]);
+/* Chaque bande de l'antenne qui a un décalage a aussi sa variation. Sinon, corriger une bande et pas l'autre
+ * serait amplifié par l'élimination de l'ionosphère. */
+bool ge_antenna_satellite_variation_complete(const ge_antenna_model *a);
 
 #endif

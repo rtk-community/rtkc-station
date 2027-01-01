@@ -38,7 +38,7 @@ EOBJS   := $(patsubst engine/src/%.c,$(BUILD)/eobj/%.o,$(ESRCS))
 ELIB    := $(BUILD)/libgnss_engine.a
 EHDRS   := $(HDRS) $(wildcard include/gnss_engine/*.h include/ge_test/*.h engine/src/*.h)
 
-.PHONY: all test normes asan valgrind fuzz clean
+.PHONY: all test check-igs-ssr normes asan valgrind fuzz clean
 
 all: station station-reseau station-rinex station-chaines station-diag station-miseenroute \
      station-appairage station-cli station-majour station-antennes station-osnma
@@ -51,6 +51,11 @@ $(BUILD)/obj/%.o: src/%.c $(HDRS)
 $(BUILD)/tobj/%.o: tests/%.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Isoler VFPv4 dans un seul objet. Le reste du programme fonctionne aussi sur Cortex-A9.
+$(BUILD)/eobj/cp_fma_arm.o: engine/src/cp_fma_arm.c $(EHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(if $(filter arm%,$(shell $(CC) $(CFLAGS) -dumpmachine)),-mfpu=vfpv4-d16) -c $< -o $@
 
 $(BUILD)/eobj/%.o: engine/src/%.c $(EHDRS)
 	@mkdir -p $(dir $@)
@@ -66,7 +71,15 @@ $(ELIB): $(EOBJS)
 
 # Cibles générales : les fichiers station*/*.mk y ajoutent leurs prérequis.
 NORMES_CC ?= gcc-14 clang
-test:
+$(BUILD)/tobj/test_igs_ssr.o: $(EHDRS)
+
+$(BUILD)/test_igs_ssr: $(BUILD)/tobj/test_igs_ssr.o $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+check-igs-ssr: $(BUILD)/test_igs_ssr
+	$(BUILD)/test_igs_ssr
+
+test: check-igs-ssr
 normes:
 asan:
 valgrind:

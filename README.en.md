@@ -50,13 +50,14 @@ On a Linux machine with systemd (Raspberry Pi, PC, server; Debian, Ubuntu, Raspb
 Armbian…) with Internet access, `curl`, `openssl` 3 and `python3`:
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
 less install.sh                                   # read it before running it
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
 The script downloads the package for your machine and **checks its signature**; there is nothing to
-compile. The version number is required until there is a final release. The script also sets up a
+compile. The version number is required until there is a final release. It is also in the script's
+address, because each version is installed with its own script. The script also sets up a
 firewall, then asks whether your access still works: open a second SSH session, then **answer
 `o`** (yes); pressing Enter, or no answer within 2 minutes, removes it. Use `--sans-pare-feu` to
 skip the firewall.
@@ -72,7 +73,7 @@ You choose the position and where to send corrections. Direct access on a truste
 network is open by default. In System › Machine you can set a password for remote access
 and also require it on your local network.
 
-To update, run the same command with the new version number. Your settings are kept.
+To update, run these commands with the new version number in both places. Your settings are kept.
 You can also build the Station on the machine (`--from-source`, gcc 14 or clang 18 on
 Debian 13, Ubuntu 24.04 or later). All options: `bash install.sh --help`. Details:
 [`INSTALL.md`](INSTALL.md) (French and English),

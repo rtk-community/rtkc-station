@@ -6,6 +6,10 @@
 #include "gc_common.h"
 
 #define GC_IGS_SSR_MSG 4076u
+/* IGS SSR v1.00, tableau 7 : IDF001 (extension réservée) et IDF003 (temps de semaine).
+ * https://files.igs.org/pub/data/format/igs_ssr_v1.pdf#page=26 */
+#define GC_IGS_SSR_VERSION_EXTENSION 7u
+#define GC_IGS_SSR_MAX_EPOCH_S 604799u
 /* Charge SSR la plus longue qu'un encodeur puisse produire avant toute vérification de
  * longueur de trame (63 satellites × 31 biais de phase : 8 043 octets). */
 #define GC_SSR_MAX_LEN 8192u
@@ -34,10 +38,24 @@ const char *gc_ssr_kind_name(gc_ssr_kind k);
 /* `igs_ssr_subtype(c, kind)`. */
 [[nodiscard]] int gc_igs_ssr_subtype(gc_constellation c, gc_ssr_kind k, uint8_t *out);
 
+/* Intervalles discrets DF391 (RTCM) et IDF004 (IGS SSR, v1.00, tableau 7). */
+static inline unsigned gc_ssr_update_interval_seconds(uint8_t index)
+{
+    static const unsigned secondes[] = {1, 2, 5, 10, 15, 30, 60, 120, 240, 300, 600, 900, 1800, 3600, 7200, 10800};
+    return secondes[index & 15u];
+}
+
 /* `update_interval_s(index)` (DF391). */
 double gc_update_interval_s(uint8_t index);
 /* `update_interval_index(secs)`. */
 uint8_t gc_update_interval_index(double secs);
+/* Instant de référence des corrections, en secondes après l'époque du message : la moitié de l'intervalle annoncé, ou
+ * l'époque elle-même pour l'indice 0 (RTCM DF391, IGS SSR v1.00 IDF013). */
+double gc_ssr_reference_offset_s(uint8_t index);
+/* Numéro d'éphéméride des messages IGS SSR (v1.00, IDF012) : les 8 bits de poids faible de `issue`, sauf BeiDou, désignée par
+ * son heure de référence `toe_s` (secondes de la semaine BeiDou) : toe/720 modulo 240. Rend le nombre de numéros : 1, ou 0
+ * si toe n'est pas un multiple de 720 s, car ce numéro désignerait aussi une autre heure. */
+[[nodiscard]] size_t gc_igs_iod(gc_constellation c, uint32_t issue, double toe_s, uint32_t out[3]);
 /* `ssr_ura_m(raw)` (DF389). */
 double gc_ssr_ura_m(uint8_t raw);
 /* `ssr_ura_index(ura_m)`. */

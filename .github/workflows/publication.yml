@@ -231,7 +231,7 @@ jobs:
           cd "$RUNNER_TEMP/relu"
           ls -1 "$nom" | LC_ALL=C sort > contenu.txt
           printf '%s\n' CONSTRUCTION LICENSE install.sh licences mettre-a-jour.sh rtkc-station \
-            rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
+            rtkc-pare-feu rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
             | LC_ALL=C sort | diff - contenu.txt
           # Le texte de licence de chaque bibliothèque liée, de la version liée : rien ne manque.
           python3 -I "$GITHUB_WORKSPACE/tools/licences_paquet.py" paquet "$nom"
@@ -244,6 +244,7 @@ jobs:
           # par la tâche « version » : c'est avec elle qu'ils vérifieront la version suivante.
           cmp "$nom/install.sh" "$GITHUB_WORKSPACE/deploy/station/install.sh"
           cmp "$nom/mettre-a-jour.sh" "$GITHUB_WORKSPACE/c_port/station-paquet/mettre-a-jour.sh"
+          cmp "$nom/rtkc-pare-feu" "$GITHUB_WORKSPACE/deploy/pare-feu/rtkc-pare-feu"
           grep -Fx "version : $PROGRAMME (paquet $VERSION)" "$nom/CONSTRUCTION"
           grep -Fx "commit : $GITHUB_SHA" "$nom/CONSTRUCTION"
           if [ -n "$QEMU" ]; then

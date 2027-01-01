@@ -126,6 +126,7 @@ class Banc:
         self.station, self.faux, self.dossier = station, faux, dossier
         self.t0, self.depart, self.joints = 0.0, threading.Event(), []
         self.procs, self.garde, self.abonnes, self.recues = [], [], [], {}
+        self.dernier_port = 21000
 
     def t(self):
         """Secondes depuis le départ, 0 avant."""
@@ -151,9 +152,16 @@ class Banc:
         self.depart.set()
 
     def port(self):
-        with socket.socket() as s:
-            s.bind((HOTE, 0))
-            return s.getsockname()[1]
+        """Port d'écoute libre, jamais rendu deux fois et hors de la plage où le noyau prend les siens :
+        un faux récepteur ou une connexion ne peut pas l'occuper avant la Station."""
+        while True:
+            self.dernier_port += 1
+            with socket.socket() as s:
+                try:
+                    s.bind((HOTE, self.dernier_port))
+                    return self.dernier_port
+                except OSError:
+                    continue
 
     @staticmethod
     def tache(f, *a):
@@ -224,11 +232,13 @@ class Banc:
     def caster(self, nom, mode='bon', stop=FIN, retour=FIN):
         """Port d'un faux caster NTRIP 1 ; compte les types qu'il reçoit."""
         compte = self.recues.setdefault(nom, {})
-        if mode == 'ferme':
-            return self.port()
         s = socket.socket()
+        if mode == 'ferme':  # port gardé sans écoute : toujours refusé, et personne d'autre ne peut le prendre
+            s.bind((HOTE, 0))
+            self.garde.append(s)
+            return s.getsockname()[1]
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind((HOTE, 0))
+        s.bind((HOTE, self.port()))  # port réservé à l'essai : un caster coupé le retrouve à son retour
         s.listen(0 if mode == 'plein' else 8)
         p = s.getsockname()[1]
         self.garde.append(s)

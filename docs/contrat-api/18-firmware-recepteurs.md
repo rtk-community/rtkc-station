@@ -26,8 +26,12 @@ le hub ne commande pas, il publie un ordre que la station lit et qu'elle exécut
 - **Hors chaîne.** La chaîne tient le port du récepteur : la station télécharge, vérifie, écrit la
   tâche, puis s'arrête (code de sortie **77**) ; relancée par systemd, Docker ou le lanceur, elle
   exécute la tâche **avant** d'ouvrir ses entrées, puis démarre normalement et rapporte.
-- **Par le tunnel.** Les routes de station de ce contrat passent par la même garde que le contrat
-  17 : connexion venant du tunnel WireGuard du hub ou de la boucle locale (`403 vpn_required`).
+- **Option de l'administrateur.** `HUB_RECEIVER_FIRMWARE=off` par défaut. La mise à jour du hub
+  conserve le réglage existant, les fichiers et l'historique. Option éteinte, aucun ordre ni
+  binaire n'est envoyé.
+- **Tunnel obligatoire.** Les routes Station exigent une connexion venant du tunnel WireGuard
+  du hub ou de la boucle locale du banc (`403 vpn_required` ailleurs). La voie HTTPS du
+  programme (contrat 17) ne s'applique jamais au micrologiciel.
 - **Un à la fois.** Un seul ordre en cours par base ; une seule tâche à la fois par station (une
   Master à plusieurs récepteurs les fait l'un après l'autre).
 - **Constructeurs.** Le hub ne télécharge rien chez un constructeur et ne redistribue rien hors du

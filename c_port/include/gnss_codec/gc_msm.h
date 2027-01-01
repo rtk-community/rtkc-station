@@ -41,6 +41,10 @@ typedef struct {
 /* `decode_msm_header`. */
 [[nodiscard]] int gc_decode_msm_header(const uint8_t *payload, size_t len, gc_msm_header *out);
 
+/* MSM complet. Ne conserver que les satellites et signaux ayant une mesure non réservée.
+ * Les fins vides restent lisibles par gc_decode_msm_header. */
+[[nodiscard]] int gc_msm_observations(const uint8_t *payload, size_t len, gc_msm_header *out);
+
 /* `MsmHeader::bands()` : bandes distinctes triées (ordre des octets) ; *n reçoit leur nombre
  * (32 au plus : `out` doit en contenir au moins 32). */
 [[nodiscard]] int gc_msm_bands(const gc_msm_header *h, const char *out[32], size_t *n);

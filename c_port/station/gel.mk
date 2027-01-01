@@ -53,7 +53,7 @@ define STG_BANCS
 	BANC_GEL=$(1) $(STG_REF)/cli-cli.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/cli.py $(2) $(4) $(5)
 	BANC_GEL=$(1) $(STG_REF)/cli-firmware.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/firmware.py $(2) $(4) $(5)
 	BANC_GEL=$(1) $(STG_REF)/cli-baux.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/baux.py $(2) $(4) $(5)
-	BANC_GEL=$(1) $(STG_REF)/majour-majour.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-majour/banc/majour.py $(2) $(3) $(5)
+	BANC_GEL=$(1) $(STG_REF)/majour-majour.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-majour/banc/majour.py $(2)$(if $(filter gel,$(1)),-publication) $(3)$(if $(filter gel,$(1)),-publication) $(5)
 	BANC_GEL=$(1) $(STG_REF)/majour-manuelle.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-majour/banc/manuelle.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/majour-rxjob.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-majour/banc/rxjob.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/majour-maintfw.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-majour/banc/maintfw.py $(2) $(3) $(5)
