@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -66,12 +67,17 @@ class Base(B.Station):
         (versions / ".update.lock").touch(mode=0o600)
         empreinte = hashlib.sha256(B.programme.read_bytes()).hexdigest()
         cas = self.dir.name
-        (versions / "installed.sha256").write_text("" if cas == "empreinte" else empreinte + "\n")
+        (versions / "installed.sha256").write_text("" if cas.startswith("empreinte") else empreinte + "\n")
+        if cas in ("empreinte", "lecture_seule_version"):
+            # Une version posée par la Station est en service et confirmée.
+            (versions / "9.9.9").mkdir()
+            shutil.copy2(B.programme, versions / "9.9.9" / "rtkc-station")
+            (versions / "current").symlink_to("9.9.9")
         if cas == "en_attente":
             (versions / "pending.json").write_text('{"update_id":22,')
         vide = self.dir / "simulation"
         vide.mkdir()
-        if cas == "lecture_seule":
+        if cas.startswith("lecture_seule"):
             # Montage privé créé uniquement par la cible d'essai.
             subprocess.run(["mount", "--bind", self.dir, self.dir], check=True)
             self.montee = True
@@ -90,11 +96,12 @@ def essayer(cas, mots):
         assert s.recu.wait(30), "aucune observation sur le caster simulé"
         alerte = B.attendre(lambda: s.alertes().get(CLE), 45, "alerte absente de la page")
         assert alerte["level"] == "critical" and mots in alerte["message"], alerte
-        assert B.programme.samefile(f"/proc/{s.p.pid}/exe")
+        attendu = s.dir / "bin/9.9.9/rtkc-station" if cas == "lecture_seule_version" else B.programme
+        assert attendu.samefile(f"/proc/{s.p.pid}/exe"), os.readlink(f"/proc/{s.p.pid}/exe")
         s.terminer()
         assert s.avant == relever(s.dir / "bin")
         assert s.reglages == (s.dir / "station.toml").read_bytes()
-        print(cas, "programme installé, trame 1077 reçue, alerte critique, réglages et versions inchangés", flush=True)
+        print(cas, "trame 1077 reçue, alerte critique, réglages et versions inchangés", flush=True)
     except Exception:
         if hasattr(s, "journal") and s.journal.is_file():
             print(s.journal.read_text(errors="replace")[-2000:], file=sys.stderr)
@@ -109,8 +116,29 @@ def essayer(cas, mots):
             s.fermer()
 
 
+def reparer_empreinte():
+    """Sans version posée, une empreinte illisible ne cache rien : elle est réécrite, sans alerte."""
+    s = Base.__new__(Base)
+    try:
+        s.__init__("empreinte_sans_version")
+        assert s.recu.wait(30), "aucune observation sur le caster simulé"
+        B.attendre(lambda: (s.dir / "bin/installed.sha256").read_text().strip()
+                   == hashlib.sha256(B.programme.read_bytes()).hexdigest(), 30, "empreinte non réécrite")
+        assert B.programme.samefile(f"/proc/{s.p.pid}/exe")
+        assert CLE not in s.alertes()
+        print("empreinte_sans_version empreinte réécrite, trame 1077 reçue, pas d'alerte", flush=True)
+    finally:
+        try:
+            if hasattr(s, "p") and s.p.poll() is None:
+                s.terminer()
+        finally:
+            s.fermer()
+
+
 if __name__ == "__main__":
     B.programme, B.prefixe = Path(sys.argv[1]).resolve(), []
     with tempfile.TemporaryDirectory() as B.travail:
-        for cas, mots in (("lecture_seule", "lecture seule"), ("empreinte", "empreinte"), ("en_attente", "incomplète")):
+        for cas, mots in (("lecture_seule", "lecture seule"), ("lecture_seule_version", "lecture seule"),
+                          ("empreinte", "empreinte"), ("en_attente", "incomplète")):
             essayer(cas, mots)
+        reparer_empreinte()

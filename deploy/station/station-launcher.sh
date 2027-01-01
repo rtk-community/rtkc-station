@@ -235,7 +235,14 @@ rollback() { # raison
 prev_sha=""
 if [ -e "$BIN/installed.sha256" ] || [ -L "$BIN/installed.sha256" ]; then
   prev_sha=$(read_metadata "$BIN/installed.sha256") || { log "empreinte installée illisible"; exit 78; }
-  [[ "$prev_sha" =~ ^[0-9a-f]{64}$ ]] || repli empreinte "Empreinte installée invalide" "$@"
+  if [[ ! "$prev_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    # Sans version posée ni mise à jour en attente, elle ne protège rien : elle est réécrite plus bas.
+    if [ -L "$BIN/current" ] || [ -f "$BIN/pending.json" ]; then
+      repli empreinte "Empreinte installée invalide" "$@"
+    fi
+    log "empreinte installée invalide : réécrite"
+    prev_sha=""
+  fi
 fi
 
 # Disque plein : aucun marqueur ne peut s'écrire, et la diffusion ne doit pas s'arrêter pour cela. Rien

@@ -919,14 +919,45 @@ const char *st_upd_suspension(void)
     return nullptr;
 }
 
-/* Sans verrou inscriptible, ne sélectionner aucune version de bin/ et ne rien y modifier.
- * Seul le programme installé qui assure déjà cette garde reprend ses arguments de service. */
-static int secours_disque(int code, char **argv, ge_ds *err)
+/* La version en service, si elle peut être relancée sans rien écrire : posée et confirmée (aucune mise à
+ * jour en attente), et le programme installé est toujours celui relevé quand elle a été posée. Rend le
+ * descripteur hérité de son binaire, ou -1. */
+static int version_confirmee(int bin)
+{
+    struct stat st;
+    if (fstatat(bin, "pending.json", &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) return -1;
+    char relevee[65] = {0}, installee[65];
+    int f = openat(bin, "installed.sha256", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) return -1;
+    ssize_t n = read(f, relevee, 64);
+    close(f);
+    if (n != 64 || !st_upd_self_sha256(installee) || strcmp(relevee, installee) != 0) return -1;
+    char *nom = nullptr;
+    int fd = -1;
+    ge_ds ignore = {0};
+    if (retained(bin, "current", &nom, &fd, &ignore)) fd = -1;
+    ge_ds_free(&ignore);
+    free(nom);
+    return fd;
+}
+
+/* Sans verrou inscriptible, ne rien modifier dans bin/. La version confirmée reste en service, car elle
+ * seule est sûre de relire ses réglages ; sinon, ou si elle ne démarre pas, le programme installé, qui
+ * assure déjà cette garde, reprend les arguments de service. */
+static int secours_disque(int code, int bin, char **argv, ge_ds *err)
 {
     const char *motif = code == EROFS ? "lecture_seule" : "ecriture";
     if (setenv("STATION_SERVICE_DEGRADE", motif, 1) != 0) return io(err, errno), -1;
     fprintf(stderr, "station-launcher: %s\n", st_upd_suspension());
     signal(SIGPIPE, SIG_DFL);
+    int version = bin >= 0 ? version_confirmee(bin) : -1;
+    if (version >= 0) {
+        char chemin[32], *installe = argv[1];
+        snprintf(chemin, sizeof chemin, "/proc/self/fd/%d", version);
+        argv[1] = chemin;
+        execv(chemin, argv + 1);
+        argv[1] = installe;
+    }
     execv(argv[1], argv + 1);
     return io(err, errno), -1;
 }
@@ -939,15 +970,14 @@ int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
     static bool averti;
     if (!base) base = rtkc_chemin_repli("/var/lib/rtkc-station", "/var/lib/rtkc-station", &averti);
     int bin = st_upd_versions(base);
-    if (bin == -EROFS || bin == -EIO) return secours_disque(-bin, argv, err);
+    if (bin == -EROFS || bin == -EIO) return secours_disque(-bin, -1, argv, err);
     if (bin < 0) return dir_err(err, bin);
     int ouverture = 0;
     int lock = update_lock(bin, err, &ouverture), rc = -1, cur_fd = -1, prev_fd = -1, hist = -1, hist_fd = -1, dir_fd = -1,
         lock_fd = -1;
     char *cur = nullptr, *prev = nullptr;
     if (ouverture == EROFS || ouverture == EIO) {
-        close(bin);
-        return secours_disque(ouverture, argv, err);
+        return secours_disque(ouverture, bin, argv, err);
     }
     if (lock < 0) goto out;
     if (retained(bin, "current", &cur, &cur_fd, err) || retained(bin, "previous", &prev, &prev_fd, err)) goto out;
