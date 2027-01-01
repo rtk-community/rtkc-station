@@ -1,13 +1,12 @@
 # Station C : position de la base calculée (`station-position/`)
 
 But : calculer la position de la base sur la Station, avec 24 h de ses mesures et des données précises
-publiques, sans hub. **Aujourd'hui, une commande lancée à la main**, sur des fichiers déjà là :
+publiques, sans hub. La page le lance ; la même commande peut se lancer à la main, sur des fichiers déjà là :
 
     rtkc-station --calculer-position <dossier>
 
 Elle lit `<dossier>/demande.json` et écrit `<dossier>/resultat.json`. Elle ne lit aucun réglage, n'ouvre
-aucune connexion et ne change rien à la Station. **Le calcul est à l'essai : son résultat est à lire
-seulement.**
+aucune connexion et ne change rien à la Station. Appliquer un résultat est un geste à part, dans la page.
 
 Propre à la Station C23, sans équivalent Rust. En-tête : `include/station/st_calcul.h`. Le calcul et la
 règle qui le juge sont les **sources communes au hub et à la Station**, `c_port/leve` : elles se corrigent
@@ -160,6 +159,6 @@ le calcul par les seules sources communes.
 
 `src/sp_envoi.c` : la position appliquée (après le contrôle de position et la déclaration `reference-change`) et
 chaque journée de la surveillance, gardées dans `position/envoi.json` avec leur clé d'idempotence. Rien n'est
-créé tant que le calcul est à l'essai (`ST_LEVE_NIVEAU` > 2), et rien ne part sans appairage. Essais :
+créé par une Station construite en lecture seule (`ST_LEVE_NIVEAU` > 2), et rien ne part sans appairage. Essais :
 `banc/envoi.py` (faux hub : hub d'avant, 429, 503, coupure, refus) et `banc/appliquer.py` (Station entière).
 La surveillance annonce toujours `not_enough` : les seuils de mouvement ne sont pas encore choisis.

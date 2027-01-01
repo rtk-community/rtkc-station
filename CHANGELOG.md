@@ -3,9 +3,9 @@
 
 ## À venir
 
-- Position de la base. Dans Réglages, la Station peut calculer sa position avec 24 h de mesures et la faire vérifier par PRIDE PPP-AR (facultatif). Le résultat est à l’essai : il est à lire seulement, rien n’est appliqué.
+- Position de la base. Dans Réglages, la Station peut calculer sa position avec 24 h de mesures et la faire vérifier par PRIDE PPP-AR (facultatif). « Vérifiée par PRIDE » veut dire que les deux calculs sont d’accord à 1 cm à plat et 2 cm en hauteur. PRIDE ne voit pas une erreur de modèle ou de hauteur d’antenne. Appliquer la position demande un clic ; en cas de désaccord, elle n’est ni appliquée ni envoyée.
 
-- Surveillance de la position (éteinte d’origine tant que le calcul est à l’essai) : la Station met de côté les mesures de chaque journée, recalcule la position quand les données précises sont publiées et garde la suite. Elle n’envoie rien et ne signale pas encore de mouvement.
+- Surveillance de la position, allumée d’origine : la Station recalcule la position de chaque journée quand les données précises sont publiées, ce qui les télécharge chaque jour. Elle ne change jamais la position et ne signale pas encore de mouvement. Si la base est reliée à un hub, elle lui envoie la position calculée, jamais les mesures.
 - Module C pour un microcontrôleur qui surveille à part la diffusion et l’alimentation. Il n’est pas dans la Station et n’a jamais été essayé sur une vraie carte.
 - Sur réglage (`RTKC_IMU_PIPELINE`), la Station signale les chocs et une inclinaison persistante lus d’un capteur, sans changer la diffusion. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.

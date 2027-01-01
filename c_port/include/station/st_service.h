@@ -21,11 +21,12 @@ struct event_base;
 /* Niveau de promesse (protocole du levé, § 9) : 3, résultat à lire seulement, aucun bouton et aucune
  * application par l'API ; 2, applicable au clic. Seul un commit qui cite les résultats de l'épreuve le change. */
 #ifndef ST_LEVE_NIVEAU
-#define ST_LEVE_NIVEAU 3
+#define ST_LEVE_NIVEAU 2
 #endif
-/* Interrupteur unique : passe à 1 le jour où l'épreuve du seuil PRIDE est réussie. */
+/* Interrupteur unique. À 1 : épreuve du seuil PRIDE réussie (docs/pride/epreuve-seuil.md, 10 mm à plat et
+ * 20 mm en hauteur). */
 #ifndef ST_PRIDE_EPROUVE
-#define ST_PRIDE_EPROUVE 0
+#define ST_PRIDE_EPROUVE 1
 #endif
 /* Les deux vont ensemble : le niveau 2 écrit « Vérifiée par PRIDE », ce que seul un seuil éprouvé permet ; et un
  * seuil éprouvé dit « d'accord » au hub, ce que la page doit dire aussi. */

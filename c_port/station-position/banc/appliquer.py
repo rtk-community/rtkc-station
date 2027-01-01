@@ -3,8 +3,8 @@
 # Copyright (C) 2024-2026 RTK Community
 """Appliquer une position calculée, puis remettre l'ancienne : vraie Station sur 127.0.0.1, état fabriqué.
 
-La Station « ferme » est celle qu'on publie (résultat à lire seulement) ; la Station « ouverte » est construite
-avec ST_LEVE_NIVEAU=2 et ST_PRIDE_EPROUVE=1, comme après une épreuve réussie.
+La Station « ferme » est construite avec ST_LEVE_NIVEAU=3 et ST_PRIDE_EPROUVE=0 (résultat à lire seulement) ;
+la Station « ouverte » est celle qu'on publie.
 
 Usage : python3 -I station-position/banc/appliquer.py <rtkc-station fermée> <rtkc-station ouverte>"""
 import gzip

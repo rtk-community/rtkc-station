@@ -112,20 +112,20 @@ SPENVOI = $(SPSANSRES) python3 -I station-position/banc/envoi.py $(1)/envoi-essa
 test-station-position:
 	# Les deux interrupteurs de l'épreuve : basculés l'un sans l'autre, rien ne se construit.
 	@mkdir -p $(SPBUILD)
-	for d in -DST_LEVE_NIVEAU=2 -DST_PRIDE_EPROUVE=1; do \
+	for d in -DST_LEVE_NIVEAU=3 -DST_PRIDE_EPROUVE=0; do \
 	  ! printf '#include "station/st_service.h"\n' | $(CC) -std=$(CSTD) -Iinclude -fsyntax-only $$d -x c - 2>$(SPBUILD).interrupteurs || exit 1; \
 	  grep -q 'deux interrupteurs' $(SPBUILD).interrupteurs || { cat $(SPBUILD).interrupteurs; exit 1; }; \
 	done
-	printf '#include "station/st_service.h"\n' | $(CC) -std=$(CSTD) -Iinclude -fsyntax-only -DST_LEVE_NIVEAU=2 -DST_PRIDE_EPROUVE=1 -x c -
+	printf '#include "station/st_service.h"\n' | $(CC) -std=$(CSTD) -Iinclude -fsyntax-only -DST_LEVE_NIVEAU=3 -DST_PRIDE_EPROUVE=0 -x c -
 	$(MAKE) -s BUILD=$(SPBUILD) station-position $(SPBUILD)/rtkc-station
 	$(call SPSERVICE,$(SPBUILD))
 	# Envoi au hub : contrat 24, faux hub.
 	$(call SPENVOI,$(SPBUILD))
 	# Extrait à 30 s : mêmes époques et même position qu'un fichier à 30 s.
 	python3 -I station-position/banc/extrait.py $(SPBUILD)/rtkc-station $(SPBUILD)/leve-seul $(SPBUILD)/crx-essai
-	# Appliquer : la Station publiée le refuse ; la même, construite comme après l'épreuve, l'écrit et la remet.
-	$(MAKE) -s BUILD=$(SPBUILD)/niveau2 OPT="-O2 -DST_LEVE_NIVEAU=2 -DST_PRIDE_EPROUVE=1" $(SPBUILD)/niveau2/rtkc-station
-	$(SPSANSRES) python3 -I station-position/banc/appliquer.py $(SPBUILD)/rtkc-station $(SPBUILD)/niveau2/rtkc-station
+	# Appliquer : la Station construite « à lire seulement » le refuse ; la Station publiée l'écrit et la remet.
+	$(MAKE) -s BUILD=$(SPBUILD)/niveau3 OPT="-O2 -DST_LEVE_NIVEAU=3 -DST_PRIDE_EPROUVE=0" $(SPBUILD)/niveau3/rtkc-station
+	$(SPSANSRES) python3 -I station-position/banc/appliquer.py $(SPBUILD)/niveau3/rtkc-station $(SPBUILD)/rtkc-station
 	$(call SPESSAIS,$(SPBUILD))
 	$(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_suivi
 	$(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_produits
