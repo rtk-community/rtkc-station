@@ -174,6 +174,19 @@ void st_settings_extra_free(st_settings_extra *x);
 [[nodiscard]] int st_settings_rewrite_many(const char *path, st_mode edition_mode, const st_change *cs, size_t n,
                                            const st_settings_extra *xs, size_t nx, ge_ds *backup, ge_ds *what,
                                            ge_ds *err);
+/* Dans la boucle HTTP, la vérification d'identité des dossiers doit passer par le fil disque.
+ * ST_SETTINGS_DISQUE rend une préparation à terminer dans la boucle après la lecture.
+ * Annuler libère immédiatement le verrou et les secrets, même pendant la lecture. */
+typedef struct st_preparation st_preparation;
+#define ST_SETTINGS_DISQUE 1
+[[nodiscard]] int st_settings_preparer(const char *path, st_mode mode, bool lot, const st_change *cs, size_t n,
+                                       const st_settings_extra *xs, size_t nx, ge_ds *backup, ge_ds *what,
+                                       ge_ds *err, st_preparation **suite);
+void st_settings_examiner(st_preparation *p);
+[[nodiscard]] int st_settings_terminer(st_preparation *p, const char *path, ge_ds *backup, ge_ds *what, ge_ds *err);
+void st_settings_annuler(st_preparation *p);
+void st_preparation_free(st_preparation *p);
+
 /* Réglages d'usine : nom « Ma base », [api] listen gardé, première chaîne avec son premier
  * récepteur (port série ou TCP) seulement ; faux et *err sinon. */
 [[nodiscard]] bool st_settings_factory_text(const st_config *cur, ge_ds *out, ge_ds *err);

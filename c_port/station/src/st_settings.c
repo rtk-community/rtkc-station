@@ -2741,6 +2741,203 @@ static bool enregistre_dedans(const char *path, const st_config *cur, const st_c
     return dedans;
 }
 
+/* Une sortie RINEX suspendue peut encore terminer les fichiers du jour.
+ * Chaque enregistrement doit donc avoir son propre dossier, même à l'arrêt.
+ * On compare le résultat du lot entier avant d'écrire le moindre fichier. */
+typedef struct {
+    char *chemin;
+    struct stat st;
+    size_t suffixe; /* partie à créer sous le premier parent existant */
+    bool existe, active;
+} dossier_rinex;
+
+static size_t nombre_rinex(const st_config *cfg)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; j < cfg->pipelines[i].n_outputs; j++)
+            if (cfg->pipelines[i].outputs[j].kind == ST_OUT_RINEX) n++;
+    return n;
+}
+
+static bool collecter_rinex(const st_config *cfg, const char *base, dossier_rinex *liste)
+{
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; j < cfg->pipelines[i].n_outputs; j++) {
+            const st_output *o = &cfg->pipelines[i].outputs[j];
+            if (o->kind != ST_OUT_RINEX) continue;
+            liste->chemin = chemin_net(base, o->dir);
+            if (!liste->chemin) return false;
+            liste->active = st_output_enabled(o);
+            liste++;
+        }
+    return true;
+}
+
+static bool meme_rinex(const dossier_rinex *a, const dossier_rinex *b)
+{
+    return !strcmp(a->chemin, b->chemin) ||
+           (a->existe && b->existe && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino &&
+            !strcmp(a->chemin + a->suffixe, b->chemin + b->suffixe));
+}
+
+struct st_preparation {
+    /* Seuls les chemins et leurs identités sont accessibles au fil disque. */
+    dossier_rinex *v;
+    size_t n, anciens;
+    st_snapshot s;
+    st_applied ap;
+    ge_ds nw;
+};
+
+void st_settings_annuler(st_preparation *p)
+{
+    if (!p) return;
+    st_snapshot_close(&p->s);
+    st_applied_free(&p->ap);
+    ge_ds_free(&p->nw);
+}
+
+void st_preparation_free(st_preparation *p)
+{
+    if (!p) return;
+    st_settings_annuler(p);
+    for (size_t i = 0; i < p->n + p->anciens; i++) free(p->v[i].chemin);
+    free(p->v);
+    free(p);
+}
+
+/* Deux chemins encore absents peuvent désigner le même futur dossier si leurs
+ * parents sont des alias. Comparer le premier ancêtre existant et le reste. */
+static void identifier_rinex(dossier_rinex *v)
+{
+    char *chemin = v->chemin;
+    size_t n = strlen(chemin);
+    while (n > 1) {
+        char fin = chemin[n];
+        chemin[n] = '\0';
+        v->existe = stat(chemin, &v->st) == 0;
+        chemin[n] = fin;
+        if (v->existe) {
+            v->suffixe = n;
+            return;
+        }
+        if (errno != ENOENT) return;
+        while (n && chemin[--n] != '/') {}
+    }
+    v->existe = stat("/", &v->st) == 0;
+    v->suffixe = 0;
+}
+
+void st_settings_examiner(st_preparation *p)
+{
+    for (size_t i = 0; i < p->n + p->anciens; i++) identifier_rinex(&p->v[i]);
+}
+
+static int doublon_rinex(const st_preparation *p, ge_ds *err)
+{
+    const dossier_rinex *v = p->v;
+    const size_t n = p->n, anciens = p->anciens;
+    for (size_t i = 1; i < n; i++) {
+        size_t total = 1, actifs = v[i].active;
+        for (size_t j = 0; j < i; j++)
+            if (meme_rinex(&v[i], &v[j])) {
+                total++;
+                actifs += v[j].active;
+            }
+        if (total == 1) continue;
+        /* Ne pas bloquer les autres réglages d'une ancienne installation.
+         * Elle peut suspendre ou déplacer les sorties qui se chevauchent. */
+        size_t deja = 0, en_service = 0;
+        for (size_t j = n; j < n + anciens; j++)
+            if (meme_rinex(&v[i], &v[j])) {
+                deja++;
+                en_service += v[j].active;
+            }
+        if (total > deja || actifs > en_service) {
+            ge_ds_cat(err, "Ce dossier est déjà utilisé par un enregistrement RINEX. Choisissez un autre dossier.");
+            return ret_err(err);
+        }
+    }
+    return 0;
+}
+
+static int verifier_dossiers_rinex(const char *path, const st_config *avant, const st_config *apres, ge_ds *err,
+                                   st_preparation **suite)
+{
+    size_t n = nombre_rinex(apres);
+    if (n < 2) return 0;
+    size_t anciens = nombre_rinex(avant);
+    if (anciens > SIZE_MAX - n) return -2;
+    st_preparation *p = calloc(1, sizeof *p);
+    if (!p) return -2;
+    p->s.lock = p->s.source = p->s.dir = -1;
+    const char *fin = strrchr(path, '/');
+    char *base = fin ? st_strndup(path, fin == path ? 1 : (size_t)(fin - path)) : st_strdup(".");
+    p->v = calloc(n + anciens, sizeof *p->v);
+    int rc = -2;
+    if (!p->v || !base) goto out;
+    p->n = n;
+    p->anciens = anciens;
+    if (!collecter_rinex(apres, base, p->v) || !collecter_rinex(avant, base, p->v + n)) goto out;
+    /* Un changement sans nouveau chemin ni réactivation ne consulte jamais le disque. */
+    bool nouveau = n != anciens;
+    for (size_t i = 0; !nouveau && i < n; i++)
+        nouveau = strcmp(p->v[i].chemin, p->v[n + i].chemin) || (p->v[i].active && !p->v[n + i].active);
+    rc = 0;
+    if (!nouveau) goto out;
+    if (suite) {
+        *suite = p;
+        free(base);
+        return ST_SETTINGS_DISQUE;
+    }
+    st_settings_examiner(p);
+    rc = doublon_rinex(p, err);
+out:
+    st_preparation_free(p);
+    free(base);
+    return rc;
+}
+
+static int ecrire_reglage(st_snapshot *s, st_applied *ap, const ge_ds *nw, const char *path,
+                           ge_ds *backup, ge_ds *what, ge_ds *err)
+{
+    int r;
+    /* Secrets d'abord (0600 dans secrets/ en 0700), puis la configuration. */
+    const char *slash = strrchr(path, '/');
+    for (size_t i = 0; i < ap->n; i++) {
+        ge_ds p = {0}, val = {0};
+        if (slash) {
+            ge_ds_catn(&p, path, (size_t)(slash - path) + 1);
+        }
+        ge_ds_cat(&p, ap->rel[i]);
+        ge_ds_cat(&val, ap->val[i]);
+        ge_ds_ch(&val, '\n');
+        r = p.oom || val.oom ? -ENOMEM : st_cf_replace_secret(p.s, val.s, val.len);
+        if (val.s) OPENSSL_cleanse(val.s, val.len);
+        ge_ds_free(&val);
+        ge_ds_free(&p);
+        if (r) {
+            st_snapshot_err(err, r);
+            return ret_err(err);
+        }
+    }
+    r = st_snapshot_commit(s, nw->s, nw->len, "reglage", backup);
+    if (r) {
+        st_snapshot_err(err, r);
+        return ret_err(err);
+    }
+    ge_ds_catn(what, ap->what.s ? ap->what.s : "", ap->what.len);
+    return what->oom ? -2 : 0;
+}
+
+int st_settings_terminer(st_preparation *p, const char *path, ge_ds *backup, ge_ds *what, ge_ds *err)
+{
+    int r = doublon_rinex(p, err);
+    if (r) return r;
+    return ecrire_reglage(&p->s, &p->ap, &p->nw, path, backup, what, err);
+}
+
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
 static int many_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
@@ -2748,7 +2945,7 @@ static bool many_adds_receiver(const void *ctx);
 static bool many_sans_session(const void *ctx);
 
 static int rewrite_with(const char *path, st_mode edition_mode, const st_change *c, applier_fn fn, void *ctx,
-                        ge_ds *backup, ge_ds *what, ge_ds *err)
+                        ge_ds *backup, ge_ds *what, ge_ds *err, st_preparation **suite)
 {
     st_snapshot s;
     int r = st_snapshot_open(&s, path);
@@ -2884,34 +3081,17 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         ret = ret_err(err);
         goto out;
     }
-    /* Secrets d'abord (0600 dans secrets/ en 0700), puis la configuration. */
-    const char *slash = strrchr(path, '/');
-    for (size_t i = 0; i < ap.n; i++) {
-        ge_ds p = {0}, val = {0};
-        if (slash) {
-            ge_ds_catn(&p, path, (size_t)(slash - path) + 1);
-        }
-        ge_ds_cat(&p, ap.rel[i]);
-        ge_ds_cat(&val, ap.val[i]);
-        ge_ds_ch(&val, '\n');
-        r = p.oom || val.oom ? -ENOMEM : st_cf_replace_secret(p.s, val.s, val.len);
-        if (val.s) OPENSSL_cleanse(val.s, val.len);
-        ge_ds_free(&val);
-        ge_ds_free(&p);
-        if (r) {
-            st_snapshot_err(err, r);
-            ret = ret_err(err);
-            goto out;
-        }
+    ret = verifier_dossiers_rinex(path, &cur, &cfg, err, suite);
+    if (ret == ST_SETTINGS_DISQUE) {
+        (*suite)->s = s;
+        (*suite)->ap = ap;
+        (*suite)->nw = nw;
+        s = (st_snapshot){.dir = -1, .source = -1, .lock = -1};
+        ap = (st_applied){0};
+        nw = (ge_ds){0};
     }
-    r = st_snapshot_commit(&s, nw.s, nw.len, "reglage", backup);
-    if (r) {
-        st_snapshot_err(err, r);
-        ret = ret_err(err);
-        goto out;
-    }
-    ge_ds_catn(what, ap.what.s ? ap.what.s : "", ap.what.len);
-    ret = what->oom ? -2 : 0;
+    if (ret) goto out;
+    ret = ecrire_reglage(&s, &ap, &nw, path, backup, what, err);
 out:
     if (have_cur) st_config_free(&cur);
     if (have_cfg) st_config_free(&cfg);
@@ -2926,7 +3106,7 @@ out:
 int st_settings_rewrite(const char *path, st_mode edition_mode, const st_change *c, ge_ds *backup, ge_ds *what,
                         ge_ds *err)
 {
-    return rewrite_with(path, edition_mode, c, nullptr, nullptr, backup, what, err);
+    return rewrite_with(path, edition_mode, c, nullptr, nullptr, backup, what, err, nullptr);
 }
 
 /* ---- Changements internes : HubPaired, HubRotate ------------------------------------------- */
@@ -3109,7 +3289,7 @@ static int paired_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_
 int st_settings_rewrite_paired(const char *path, st_mode edition_mode, const st_hub_paired *p, ge_ds *backup,
                                ge_ds *what, ge_ds *err)
 {
-    return rewrite_with(path, edition_mode, nullptr, paired_apply, (void *)p, backup, what, err);
+    return rewrite_with(path, edition_mode, nullptr, paired_apply, (void *)p, backup, what, err, nullptr);
 }
 
 typedef struct {
@@ -3179,7 +3359,7 @@ int st_settings_rewrite_rotate(const char *path, st_mode edition_mode, const cha
                                const sj *chain, st_utc now, ge_ds *backup, ge_ds *what, ge_ds *err)
 {
     rotate_ctx r = {pipeline, expected, chain, now};
-    return rewrite_with(path, edition_mode, nullptr, rotate_apply, &r, backup, what, err);
+    return rewrite_with(path, edition_mode, nullptr, rotate_apply, &r, backup, what, err, nullptr);
 }
 
 void st_settings_journal_at(const char *base, const char *what, const char *backup, int64_t at_utc_s)
@@ -3982,6 +4162,18 @@ int st_settings_extra_from_json(const sj *v, st_settings_extra *x, ge_ds *err)
 int st_settings_rewrite_many(const char *path, st_mode edition_mode, const st_change *cs, size_t n,
                              const st_settings_extra *xs, size_t nx, ge_ds *backup, ge_ds *what, ge_ds *err)
 {
+    return st_settings_preparer(path, edition_mode, true, cs, n, xs, nx, backup, what, err, nullptr);
+}
+
+int st_settings_preparer(const char *path, st_mode edition_mode, bool lot, const st_change *cs, size_t n,
+                         const st_settings_extra *xs, size_t nx, ge_ds *backup, ge_ds *what, ge_ds *err,
+                         st_preparation **suite)
+{
+    if (suite) *suite = nullptr;
+    if (!lot) {
+        if (n != 1 || nx) return -1;
+        return rewrite_with(path, edition_mode, cs, nullptr, nullptr, backup, what, err, suite);
+    }
     if (n + nx == 0 || n + nx > ST_SETTINGS_MANY_MAX) {
         st_ds_printf(err, "de 1 à %u changements à la fois", (unsigned)ST_SETTINGS_MANY_MAX);
         return ret_err(err);
@@ -3997,7 +4189,7 @@ int st_settings_rewrite_many(const char *path, st_mode edition_mode, const st_ch
             return ret_err(err);
         }
     many_ctx m = {cs, n, xs, nx};
-    return rewrite_with(path, edition_mode, nullptr, many_apply, &m, backup, what, err);
+    return rewrite_with(path, edition_mode, nullptr, many_apply, &m, backup, what, err, suite);
 }
 
 typedef struct {
@@ -4083,7 +4275,7 @@ int st_settings_rewrite_factory(const char *path, st_mode edition_mode, const st
         return ret_err(err);
     }
     text_ctx t = {text.s, text.len, "remise aux réglages d'usine (premier récepteur gardé)"};
-    int r = rewrite_with(path, edition_mode, nullptr, text_apply, &t, backup, what, err);
+    int r = rewrite_with(path, edition_mode, nullptr, text_apply, &t, backup, what, err, nullptr);
     ge_ds_free(&text);
     return r;
 }

@@ -214,6 +214,9 @@ static void reglage_refuse(st_resp *out, int r, const ge_ds *e)
         err(out, 422, "settings_refused", m, false);
 }
 
+static void ecrire_changements(ctx_t *c, st_resp *out, bool lot, st_change *cs, size_t n,
+                                const st_settings_extra *xs, size_t nx);
+
 static void settings_apply(ctx_t *c, st_resp *out)
 {
     sj *v;
@@ -302,19 +305,7 @@ static void settings_apply(ctx_t *c, st_resp *out)
     if (!write_permit(out, "restart_pending",
                       "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
         goto out;
-    bool vif = sans_relance(a, &ch, 1);
-    ge_ds backup = {0}, what = {0}, e = {0};
-    int r = st_settings_rewrite(a->config_path, edition_mode_of(a), &ch, &backup, &what, &e);
-    if (r) {
-        st_write_permit_release();
-        reglage_refuse(out, r, &e);
-    } else {
-        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglage appliqué",
-                      "changement de réglage", vif && appliquer_enregistrements(a, &ch, 1));
-    }
-    ge_ds_free(&backup);
-    ge_ds_free(&what);
-    ge_ds_free(&e);
+    ecrire_changements(c, out, false, &ch, 1, nullptr, 0);
 out:
     st_change_free(&ch);
 }

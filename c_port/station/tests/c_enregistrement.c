@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "gc_test/harness.h"
@@ -55,6 +56,74 @@ static bool est(const st_config *c, size_t p, size_t i, int kind, uint32_t jours
     if (p >= c->n_pipelines || i >= c->pipelines[p].n_outputs) return false;
     const st_output *o = &c->pipelines[p].outputs[i];
     return (int)o->kind == kind && o->keep_days == jours && st_output_enabled(o) == marche;
+}
+
+/* Repartir du même fichier pour chaque refus. Contrôler aussi les octets après l'appel. */
+static void refuser_doublon(const char *path, const char *avant, const char *js, const char *quoi)
+{
+    FILE *f = fopen(path, "w");
+    if (!f || fputs(avant, f) < 0 || fclose(f) != 0) {
+        C_CHECK(false, "préparation du réglage RINEX");
+        return;
+    }
+    sj *v = sj_parse(js, strlen(js));
+    st_change ch;
+    bool ok = v && st_change_from_json(v, &ch);
+    sj_free(v);
+    if (!ok) {
+        C_CHECK(false, "demande de réglage RINEX lisible");
+        return;
+    }
+    ge_ds b = {0}, w = {0}, e = {0};
+    int r = st_settings_rewrite(path, ST_MODE_AUTO, &ch, &b, &w, &e);
+    C_CHECK(r == -1 && e.s && strstr(e.s, "dossier") && strstr(e.s, "RINEX"), quoi);
+    size_t n = 0;
+    char *texte = st_read_small(path, 1 << 20, &n);
+    C_CHECK(texte && n == strlen(avant) && !memcmp(texte, avant, n), "refus sans aucun changement de station.toml");
+    free(texte);
+    st_change_free(&ch);
+    ge_ds_free(&e);
+    ge_ds_free(&w);
+    ge_ds_free(&b);
+}
+
+static void dossiers(const char *d, const char *path)
+{
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"a\",\"kind\":\"rinex\",\"dir\":\"ra2\"}",
+                    "même récepteur et même dossier RINEX");
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"kind\":\"rinex\",\"dir\":\"./ra2//.\"}",
+                    "autre récepteur, même dossier avant création");
+    char cible[128], lien[128], js[256];
+    snprintf(cible, sizeof cible, "%s/ra2", d);
+    snprintf(lien, sizeof lien, "%s/alias", d);
+    snprintf(js, sizeof js, "{\"op\":\"recording_set\",\"pipeline\":\"a\",\"kind\":\"rinex\",\"dir\":\"%s\"}", cible);
+    refuser_doublon(path, CONF, js, "même dossier en chemin absolu");
+    C_CHECK(symlink(".", lien) == 0, "alias du dossier parent");
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"kind\":\"rinex\",\"dir\":\"alias/ra2\"}",
+                    "même dossier à créer sous deux noms du parent");
+    C_CHECK(unlink(lien) == 0, "fin du cas du parent");
+    C_CHECK(mkdir(cible, 0700) == 0 && symlink(cible, lien) == 0, "alias du dossier en service");
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"kind\":\"rinex\",\"dir\":\"alias\"}",
+                    "même dossier existant par un lien");
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"a\",\"index\":2,\"kind\":\"rinex\",\"dir\":\"rb\"}",
+                    "un RINEX suspendu garde son dossier");
+
+    char ancien[sizeof CONF + 128];
+    snprintf(ancien, sizeof ancien, "%s[[pipeline.output]]\nkind=\"rinex\"\ndir=\"ra2\"\nenabled=false\n", CONF);
+    refuser_doublon(path, ancien, "{\"op\":\"output_enable\",\"pipeline\":\"b\",\"index\":1,\"enabled\":true}",
+                    "ne pas remettre en service deux sorties dans un ancien dossier partagé");
+    st_config c;
+    if (appliquer(path, "{\"op\":\"recording_set\",\"pipeline\":\"a\",\"index\":2,\"kind\":\"rinex\","
+                        "\"dir\":\"ra2\",\"keep_days\":4}", &c)) {
+        C_CHECK(est(&c, 0, 2, ST_OUT_RINEX, 4, true), "un ancien chevauchement ne bloque pas une autre modification");
+        st_config_free(&c);
+    } else C_CHECK(false, "modifier la durée d'un ancien enregistrement");
+    if (appliquer(path, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"index\":1,\"kind\":\"rinex\","
+                        "\"dir\":\"nouveau\",\"keep_days\":9}", &c)) {
+        C_CHECK(est(&c, 1, 1, ST_OUT_RINEX, 9, false) && !strcmp(c.pipelines[1].outputs[1].dir, "nouveau"),
+                "séparer les dossiers sans rallumer une sortie");
+        st_config_free(&c);
+    } else C_CHECK(false, "séparer les dossiers d'un ancien réglage");
 }
 
 void run_c_enregistrement(void)
@@ -116,5 +185,6 @@ void run_c_enregistrement(void)
     } else {
         C_CHECK(false, "reprise d'un enregistrement");
     }
+    dossiers(d, path);
     th_rm_rf(d);
 }
