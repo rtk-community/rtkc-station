@@ -23,7 +23,7 @@ ICI="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$T"; T="$(cd "$T" && pwd)"
 # Cible Cargo : celle des oracles de la Station (ST16CARGO, sous-dossier de la cible musl) si donnée.
 CIBLE="${CARGO_TARGET_DIR:-$T/cargo}"
-RUSTV="$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' "$ICI/../scripts/separation-station/depot/rust-toolchain.toml")"
+RUSTV="$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' "$ICI/../rust-toolchain.toml")"
 [ -n "$RUSTV" ] || { echo "version de Rust de la Station illisible"; exit 2; }
 for o in clang-18 cargo llvm-ar-18 python3; do command -v "$o" >/dev/null || { echo "outil absent : $o"; exit 2; }; done
 rustup +"$RUSTV" target list --installed 2>/dev/null | grep -qx x86_64-unknown-linux-musl || {
@@ -42,13 +42,15 @@ file "$ORACLE" | grep -q 'static' || { echo "oracle non statique : $ORACLE"; exi
 declare -A LANCE=([x86_64]="" [aarch64]="qemu-aarch64" [armv7]="qemu-arm")
 declare -A TRIPLE=([x86_64]=x86_64-alpine-linux-musl [aarch64]=aarch64-alpine-linux-musl [armv7]=armv7-alpine-linux-musleabihf)
 declare -A RAC=([x86_64]="$RX" [aarch64]="$RA" [armv7]="$R7")
+source "$ICI/station-paquet/options-musl.sh"
 ARCHS=()
 for a in x86_64 aarch64 armv7; do
   [ -n "${RAC[$a]}" ] || continue
   [ -z "${LANCE[$a]}" ] || command -v "${LANCE[$a]}" >/dev/null || { echo "${LANCE[$a]} absent"; exit 2; }
-  echo "== test_station pour $a"
+  options_musl "$a"
+  echo "== test_station pour $a ($PROTECTION)"
   make -s -C "$ICI" -j"$(nproc)" BUILD="$T/$a" CC="clang-18 --target=${TRIPLE[$a]} --sysroot=${RAC[$a]}" \
-    CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" "$T/$a/test_station"
+    CC_HOTE=clang-18 EXTRA_CFLAGS="$PROTECTION" LDFLAGS="-static-pie $LIEN" "$T/$a/test_station"
   ARCHS+=("$a")
 done
 
