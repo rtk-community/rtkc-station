@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Versions des bibliothèques de la Station
+
+on:
+  schedule:
+    - cron: '37 5 * * 2'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/veille-bibliotheques.yml'
+      - 'tools/veille_paquet.py'
+      - 'tools/licences_paquet.py'
+      - 'c_port/station-paquet/**'
+
+permissions:
+  contents: read
+
+jobs:
+  veille:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tester sur des index fabriqués
+        run: python3 -I c_port/station-paquet/banc/essai-veille.py
+      - name: Comparer au dépôt Alpine de la construction
+        if: github.event_name != 'pull_request'
+        run: python3 -I tools/veille_paquet.py
