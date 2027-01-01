@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/osupdate.rs (lot A, tranche 2, point 5) : mise à jour du système
  * d'exploitation depuis la page Système. La station dépose une demande (`<état>/os/request`) que
  * le service système exécute ; elle lit l'état et l'avancement qu'il écrit, et compte les mises

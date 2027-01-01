@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Une base qui ne diffuse plus rien le dit et ne se dit pas rétablie. Relevés simulés (heure donnée),
  * lancé dans un dossier vide. */
 #include <stdio.h>

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Enregistrements : liste, téléchargement, contrôle, suppression. Inclus par st_api.c.
  *
  * Un disque peut ne plus répondre sans rendre d'erreur. Tout accès de la page au disque des enregistrements se fait donc

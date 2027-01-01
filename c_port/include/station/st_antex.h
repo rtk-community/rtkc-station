@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lecture des noms d'antennes de récepteur d'un fichier ANTEX (igs20.atx de l'IGS), en ANTEX 1.4
  * et 2.0, pour la liste de la page « Position et antenne » de la Station C. Propre au C : pas
  * d'oracle Rust ; la référence est tools/antennes_igs.py (mêmes noms retenus, mêmes antennes

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Demande de nouvelle moyenne au hub (contrat docs/contrat-api/23-demande-moyenne.md), de bout en
 bout, sur 127.0.0.1 seulement : la vraie Station C et le vrai hub C (assainisseurs) sur une base
 PostgreSQL jetable, jetons de station émis par le hub lui-même. Rien ne sort de la machine ; le levé

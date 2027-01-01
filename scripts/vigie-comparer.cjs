@@ -52,8 +52,7 @@
 //                l'affichage et avant toute mesure (et avant « muet »), dans chaque combinaison, comme un
 //                utilisateur ; la maquette n'est pas touchée.
 //   Huitième amendement de la Station : dans une répétition fusionnée qui contient un interrupteur, le
-//   nombre de
-//                lignes compte (différence C1 rattachée au premier élément de la répétition de la maquette).
+//                nombre de lignes compte (différence C1 rattachée au premier élément de la répétition de la maquette).
 //   Affichage (amendement de l'outil, 16/12 soir) : thème et langue écrits dans le navigateur avant le
 //                chargement, sous les noms que garde le menu « Affichage », puis contrôlés (pas de clic dans
 //                le menu : le voile d'une fenêtre ouverte le recouvre).
@@ -954,7 +953,7 @@ function normaliserHubCss(t) {
   // Commentaire d'en-tête : lignes du début faites seulement de commentaires (voir le compte rendu :
   // la feuille du hub C garde la ligne SPDX et change la ligne suivante, qui décrit le fichier).
   let k = 0;
-  while (k < lignes.length && /^\s*(\/\*[\s\S]*?\*\/\s*)+$/.test(lignes[k])) k++;
+  while (k < lignes.length && /^\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)+$/.test(lignes[k])) k++;
   return lignes.slice(k).join('\n')
     .replace(/@font-face\s*\{[^{}]*\}/g, (f) => f.replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/g, 'url()'))
     .replace(/\s+$/, '');

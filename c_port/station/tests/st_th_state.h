@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Relecture des structures d'état (PipelineStatus, SatView) depuis leur JSON serde, pour le banc
  * d'essai (h_state.c). Mémoire du cas courant. */
 #ifndef ST_TH_STATE_H

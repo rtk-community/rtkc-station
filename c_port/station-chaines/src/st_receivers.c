@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Profils de récepteurs et récepteurs simulés (lot A, tranche 2). Voir st_receivers.h. */
 #include "station/st_receivers.h"
 

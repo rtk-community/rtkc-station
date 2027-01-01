@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Outils internes de la liaison au récepteur, partagés par firmware.rs (st_firmware.c) et
  * firmware_unicore.rs (st_firmware_unicore.c). */
 #ifndef MJ_RXLINK_H

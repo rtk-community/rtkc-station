@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port du cœur des chaînes de station-core (lot A, tranche 2, moteur des chaînes) :
  *   - lib.rs : `is_observation`, `closes_epoch`, `Selector` (choix de l'entrée active, secours,
  *     hystérésis, bascule en fin d'époque), `EphSeen` (complément d'éphémérides), `chain_processor`,

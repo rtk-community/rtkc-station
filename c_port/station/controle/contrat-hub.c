@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Les réponses du hub telles que le contrat les écrit (docs/contrat-api) : dates des événements et repère
  * de la référence. Les hubs plus anciens et plus récents sont lus aussi. */
 #include <math.h>

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle des mises à jour (oracle-station-majour), sans Rust :
  * familles dans l'ordre de main.rs (`ST_GEL_SEULS` en choisit), puis m_update.rs. */
 #include "g_majour.h"

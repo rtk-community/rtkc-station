@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer des entrées lues par le port de station-core (lot A, tranche 1).
  * FZ_CIBLE choisit la cible (ordre de STFUZZ_CIBLES dans station/station.mk). */
 #define _POSIX_C_SOURCE 200809L

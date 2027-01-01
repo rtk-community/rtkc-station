@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle des mises à jour : m_manualupd.rs (tailles de lecture,
  * archives .tar.gz construites bloc par bloc puis abîmées, scènes de `state`, envois d'`install`).
  * Le deflate est celui de flate2/miniz_oxide (g_mz_deflate.c) ; le faux exécutable que l'oracle

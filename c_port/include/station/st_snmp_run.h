@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Agent SNMP en marche (lot A, tranche 2) : `snmp::run` sur libevent (UDP). */
 #ifndef ST_SNMP_RUN_H
 #define ST_SNMP_RUN_H

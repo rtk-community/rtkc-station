@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* OSNMA en lecture seule (Galileo Open Service Navigation Message Authentication), fonction propre
  * au C, sans équivalent Rust (lire l'état que le récepteur calcule
  * lui-même, l'afficher, le transmettre au hub ; le Galileo HAS est rejeté).

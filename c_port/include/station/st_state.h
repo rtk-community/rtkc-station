@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/state.rs (état des chaînes : types, JSON serde, `unplugged`,
  * `overall_health`, `note_switch`, `switches_last_hour`), autonomous.rs (fenêtre du contrôle
  * autonome), de la vue `SatView` de sky.rs et de crosscheck.rs (contrôle croisé des récepteurs

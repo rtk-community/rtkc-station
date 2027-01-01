@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/pairing.rs (lot A, tranche 2), partie sans réseau : adresse du hub
  * saisie (`normalize_address`, analyse WHATWG de la tranche 1) et adresses proposées (`hint`). La
  * demande d'appairage au hub (HTTPS, AC épinglée, codes) reste à porter. */

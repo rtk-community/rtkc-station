@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Flux du banc du contrôle de position (station-diag/banc/diag.py, scénario « pilier flux ») :
  * port C de la sous-commande `flux-pilier <dossier> <début, s Unix>` de l'oracle Rust
  * (oracle-station-diag/src/m_pilier.rs, `flux` et `frames_of`), sur le simulateur du moteur C.

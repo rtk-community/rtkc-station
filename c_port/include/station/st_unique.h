@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Une seule Station en marche par configuration (propre au C). La garde est une adresse locale du noyau : elle
  * ne laisse aucun fichier et disparaît avec le programme, même coupé net. */
 #ifndef ST_UNIQUE_H

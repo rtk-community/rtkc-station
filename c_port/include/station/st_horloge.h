@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Horloge de la Station (C seulement, sans équivalent Rust) : sur un Raspberry Pi sans pile
  * d'horloge, l'heure repart après une coupure de courant de la dernière heure sauvegardée, puis le
  * service de temps (chrony, systemd-timesyncd) la remet à l'heure d'un coup. Trois outils :

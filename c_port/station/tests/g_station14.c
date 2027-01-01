@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_intent.rs. Un
  * accusé tiré (opération 2) prend l'intention du journal ouvert s'il en a une : le générateur
  * tient donc le même journal que le banc (h_intent.c), dans son propre dossier, par les

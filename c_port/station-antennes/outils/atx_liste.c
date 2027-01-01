@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Outil du banc de comparaison avec tools/antennes_igs.py : pour chaque fichier donné, une ligne
  * JSON (erreurs, comptes, version, édition, noms et décalages G01 arrondis à 2 décimales comme
  * `round(x, 2)`). Usage : atx_liste fichier...  */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : courriel des alertes (lettre 0.11.24, email-encoding 0.4.3 : adresses, affichage,
  * message, réponses SMTP, lecture d'un flux, données du message). */
 #include <stdlib.h>

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de crates/pairing-protocol (`code`, `parse_pub`, `verify_request`) et des parties sans
  * réseau de station-core/src/pairing.rs (message signé d'une requête de session, `decision`,
  * lecture de la réponse du hub de `poll_meta`, `explain`, `proposed_mountpoint`,

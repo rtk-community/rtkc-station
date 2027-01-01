@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/archive_dir.rs et config_file.rs (voir st_files.h). Les chemins
  * « /proc/self/fd/N/nom » du Rust deviennent des appels *at() sur le descripteur du dossier. */
 #define _POSIX_C_SOURCE 200809L

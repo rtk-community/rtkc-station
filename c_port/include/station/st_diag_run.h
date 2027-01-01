@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Tâche du diagnostic (diag.rs : `run`, `report`, `logs`, `report_text`), lot A, tranche 2,
  * point 6. Les fonctions pures sont dans st_diag.h. */
 #ifndef ST_DIAG_RUN_H

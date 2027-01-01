@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Un enregistrement dans son propre fil (st_enreg.h) : file pleine, arrêt et reprise dans l'ordre, place pas encore connue. */
 #define _DEFAULT_SOURCE
 #include <glob.h>

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux des mesures qui manquaient (finitions de la Station, 17/12/2026) :
 
 1. États sans donnée des pages Enregistrements et Flux (maquettes enregistrements-etats-vides.html et

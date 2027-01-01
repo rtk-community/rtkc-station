@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/webrelay.rs (lot A, tranche 2) sur libevent : relais TCP vers
  * l'interface web du récepteur, ouvert à la demande pour une seule adresse cliente, 30 min au plus,
  * vers une adresse privée (RFC 1918 ou lien local), port 80, 443 ou 8080. Voir st_appairage.h. */

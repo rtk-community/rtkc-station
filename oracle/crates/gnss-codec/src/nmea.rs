@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     /// Position non finie ou hors du globe, somme de contrôle juste : refusée (« 48inf » donnait une
-/// latitude infinie, « 99 » degrés passait tel quel).
+    /// latitude infinie, « 99 » degrés passait tel quel).
     #[test]
     fn gga_position_non_finie_ou_hors_globe_refusee() {
         for (lat, lon) in [

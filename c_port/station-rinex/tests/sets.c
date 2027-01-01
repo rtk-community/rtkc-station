@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Gestionnaires du programme d'essai de la tranche 2 (rinex en réseau, boucles, déclaration). */
 #include "gc_test/harness.h"
 

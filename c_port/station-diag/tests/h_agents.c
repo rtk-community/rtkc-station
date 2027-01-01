@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité de agents.rs, agents/coordinate.rs et agents/observation.rs (voir
  * oracle-station-diag/src/m_agents.rs). Les observations du moteur arrivent en JSON. */
 #include "sd_th.h"

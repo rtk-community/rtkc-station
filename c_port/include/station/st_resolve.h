@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Résolution d'un nom (getaddrinfo) dans un fil à part : la boucle de la Station n'attend jamais
  * le serveur de noms. Un nom déjà en cours de résolution n'est pas demandé deux fois : il y a au
  * plus un fil par nom, et ST_RESOLVE_MAX fils en tout, même si le serveur ne répond plus.

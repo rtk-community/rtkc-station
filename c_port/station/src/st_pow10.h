@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Puissances de dix de serde_json (de.rs, POW10) : littéraux décimaux arrondis au plus près. */
 #ifndef ST_POW10_H
 #define ST_POW10_H

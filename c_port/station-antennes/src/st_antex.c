@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lecture des noms d'antennes d'un fichier ANTEX (include/station/st_antex.h). Les règles de
  * découpe suivent tools/antennes_igs.py, qui lit le fichier comme `bytes.decode('ascii',
  * 'replace')` puis `str.splitlines()` : un octet vaut un caractère (un octet hors ASCII devient

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/api.rs (lot A, tranche 2) : API locale de la Station sur libevent
  * (`evhttp`), mêmes routes, codes, en-têtes et JSON qu'axum. Couches, de l'extérieur vers
  * l'intérieur, comme `api::router` : garde (Host attendu, Origin des écritures), pair local

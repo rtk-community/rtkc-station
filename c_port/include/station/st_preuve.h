@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Station qui a déjà des secrets : choisir son premier mot de passe demande d'en retaper un (propre au C).
  * Aucune valeur n'est gardée, seulement son empreinte. */
 #ifndef ST_PREUVE_H

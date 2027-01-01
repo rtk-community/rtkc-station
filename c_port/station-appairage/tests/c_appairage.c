@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C de l'appairage : clé tirée au hasard, aller-retour signature et
  * vérification, refus d'une signature altérée, vecteur de pairing-protocol (« G704-5RRN »). */
 #include <stdlib.h>

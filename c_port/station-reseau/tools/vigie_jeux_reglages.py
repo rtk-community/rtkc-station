@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux de comparaison du groupe « Réglages » de la Station (tests/vigie/reglages*.json) : réponses de
 l'API de la Station C (format exact relevé sur la vraie Station d'essai : /api/settings,
 /api/vigie/reglages, /api/vigie/settings, /api/position, /api/antennes, /api/pairing/poll) qui donnent

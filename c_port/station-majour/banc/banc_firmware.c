@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Pilote C du banc firmware.py : charge le fichier (`load_suf` / `load_pkg`), se connecte au faux
  * récepteur (127.0.0.1), lance la procédure dans un fil (`st_fw_upgrade_start`,
  * `st_fwu_upgrade_start`) et rend le rapport dans la boucle libevent, écrit la ligne de journal

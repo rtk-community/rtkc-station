@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de la partie sans réseau de station-core/src/localcaster.rs (caster NTRIP local) :
  * `parse_request`, `authorized` (temps constant), `sourcetable`, `sourcetable_response`,
  * `simple`, `admit`, `AuthAttempts::allow` (lot A, tranche 2, moteur des chaînes). */
