@@ -65,6 +65,17 @@ def principal():
         sorties = tomllib.loads(toml.read_text())["pipeline"][0]["output"]
         assert [x["dir"] for x in sorties] == ["archives", "autre"], sorties
         print("Disque muet, absence d’écriture tardive, alias refusé, dossier distinct accepté.")
+        # Avec deux dossiers, reprendre un enregistrement doit encore se faire sans relance.
+        with service(d) as p:
+            for route in (un, lot):
+                for marche in (False, True):
+                    changement = {"op": "output_enable", "pipeline": "base", "index": 1, "enabled": marche}
+                    corps = {"change": changement} if route == un else {"changes": [changement]}
+                    reponse = appel(appareil, route, corps, code=200)[1]
+                    assert reponse["applied"] and reponse["restart_in_s"] == 0, reponse
+                    sorties = tomllib.loads(toml.read_text())["pipeline"][0]["output"]
+                    assert sorties[1].get("enabled", True) is marche and p.poll() is None
+        print("Reprise à chaud avec deux dossiers, changement seul puis en lot.")
 
 
 if __name__ == "__main__":
