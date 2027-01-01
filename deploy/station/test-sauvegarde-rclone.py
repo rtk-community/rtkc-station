@@ -245,8 +245,18 @@ def cas_cle_usb():
     assert r["ok"] is False and "Read-only file system" in r["error"] and arrivees() == [], (r, arrivees())
     # La clé seule, sans le dossier : c'est la première commande du guide qui doit le créer.
     shutil.rmtree(dossier)
-    p = taper(bloc("4.", "ReadWritePaths"))
-    assert p.returncode == 0, p.stderr
+    # Le guide sépare les cinq commandes. Les jouer dans l’ordre imprimé et
+    # vérifier chaque retour, y compris les deux appels à systemctl simulés.
+    partie = GUIDE.split("\n## 4.", 1)[1].split("\n## ", 1)[0]
+    blocs = re.findall(r"(?ms)^```bash\n(.*?)^```", partie)
+    debut = blocs.index(bloc("4.", "sudo install -d"))
+    commandes = blocs[debut:debut + 5]
+    assert len(commandes) == 5, commandes
+    for commande, repere in zip(commandes, ("sudo install -d", "sudo mkdir", "ReadWritePaths",
+                                             "systemctl daemon-reload", "systemctl restart")):
+        assert repere in commande, commande
+        p = taper(commande)
+        assert p.returncode == 0, (commande, p.stderr)
     d = os.stat(dossier)
     assert (d.st_uid, d.st_mode & 0o777) == (pwd.getpwnam("rtkc").pw_uid, 0o700), (d.st_uid, oct(d.st_mode))
     r = sauvegarder()

@@ -46,12 +46,34 @@ signed. **There is no final release yet.**
 
 ## Installation
 
-On a Linux machine with systemd (Raspberry Pi, PC, server; Debian, Ubuntu, Raspberry Pi OS,
-Armbian…) with Internet access, `curl`, `openssl` 3 and `python3`:
+**Recommended storage.** The Station works with an SD card. Continuous recording and position
+calculations write data frequently. To reduce card wear, consider an **SSD on the blue USB 3 port**
+or an **NVMe drive** if supported. Ideally, put the system and recordings on that drive.
+Alternatively, keep the system on the card and use the drive for recordings and calculation files.
+Use the official Raspberry Pi power supply. Keep a backup of your settings on a separate device.
+
+You need Linux with systemd and Internet access. On a minimal Debian or Ubuntu system,
+install the tools first.
+
+```sh
+sudo apt update
+```
+
+```sh
+sudo apt install -y curl openssl python3 less
+```
+
+Then install the signed release candidate.
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
 less install.sh                                   # read it before running it
+```
+
+```sh
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
@@ -74,8 +96,12 @@ network is open by default. In System › Machine you can set a password for rem
 and also require it on your local network.
 
 To update, run these commands with the new version number in both places. Your settings are kept.
-You can also build the Station on the machine (`--from-source`, gcc 14 or clang 18 on
-Debian 13, Ubuntu 24.04 or later). All options: `bash install.sh --help`. Details:
+
+**Offline installation.** Verify the signature and checksum of the package first.
+Follow the [release guide](docs/publication.md). Only use `--binary` with a program extracted
+from that verified package. This option does not repeat the verification.
+
+All options are listed by `bash install.sh --help`. See
 [`INSTALL.md`](INSTALL.md) (French and English),
 [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 

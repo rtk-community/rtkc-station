@@ -6,9 +6,22 @@ Zero et Zero W, en `armv6l`), PC, serveur, Debian, Ubuntu, Raspberry Pi OS, Armb
 
 ## 1. Installation neuve
 
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
+
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
 less install.sh            # le lire avant de le lancer
+```
+
+```sh
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
@@ -201,8 +214,8 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | `--edition station\|master` | Ancienne option acceptée pour les scripts existants. La Station unique gère jusqu'à quatre récepteurs, les entrées de secours, le serveur TCP et les fichiers RTCM. |
 | `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rc.N`) ; défaut : la dernière version définitive |
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
-| `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
-| `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
+| `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme extrait d’un paquet signé déjà vérifié |
+| `--from-source` | réservé au développement, hors du parcours d’installation signé. Construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
 | `--listen 0.0.0.0:8080` | adresse IP et port (1 à 65535) de l'interface ; avec `--replace-rtkbase`, écrits dans la configuration reprise (`[api] listen`) |
 | `--yes` | sans question (déploiement en série) |
 
@@ -490,9 +503,21 @@ remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-statio
 
 ```bash
 sudo mkdir -p /var/lib/rtkc-station/enregistrements
+```
+
+```bash
 echo 'UUID=<identifiant du disque> /var/lib/rtkc-station/enregistrements ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+```
+
+```bash
 sudo mount /var/lib/rtkc-station/enregistrements
+```
+
+```bash
 sudo chown rtkc:rtkc /var/lib/rtkc-station/enregistrements
+```
+
+```bash
 sudo systemctl restart rtkc-station
 ```
 
@@ -558,7 +583,7 @@ le dit, sans rien diffuser.
 - Mise à jour : reprendre l'`install.sh` de la nouvelle version (§ 1) et le lancer (avec
   `--version X.Y.Z-rc.N` tant qu'il n'y a pas de version définitive), **sans `--replace-rtkbase`** même si la station a
   remplacé RTKBase ; la configuration et le retour à RTKBase sont gardés. Redonner les options
-  propres à la machine (`--sans-pare-feu`, `--from-source`…).
+  propres à la machine (`--sans-pare-feu` par exemple).
 - Le bouton de mise à jour de la page change seulement le programme, pas l'outil du pare-feu. Si votre
   Station a un pare-feu, lancez une fois l'`install.sh` ou le `mettre-a-jour.sh` de la nouvelle version.
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
@@ -580,9 +605,9 @@ protégé, le flux ne crée aucune version.
 Le script d'installation en ligne télécharge sous ce même nom d'étiquette. Sans `--version`, il
 prend la dernière version définitive publiée ; une version candidate se demande par
 `--version X.Y.Z-rc.N`. Sans `--version`, il ne remplace pas un programme installé par une
-version plus ancienne. Ce téléchargement n'a pas encore été essayé contre une vraie version
-publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`) ou par
-`--from-source`.
+version plus ancienne. En cas d’échec, arrêtez-vous et vérifiez le numéro de version.
+Pour installer hors ligne, suivez la [vérification du paquet signé](../publication.md)
+avant d’extraire le programme.
 
 ## 7. Notes de migration d'une installation particulière
 

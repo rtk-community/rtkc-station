@@ -344,12 +344,16 @@ Téléchargez depuis la page de la version, dans le même dossier : le paquet de
 | PC 64 bits (`x86_64`) | `rtkc-station-c-<version>-x86_64-unknown-linux-musl.tar.gz` |
 | Raspberry Pi 1, Zero et Zero W (`uname -m` répond `armv6l`) | aucun paquet : le paquet `armv7` n'y démarre pas. Construction depuis les sources (`--from-source`), jamais essayée sur ces modèles |
 
-**Avec le script d'installation.** Prenez `install.sh` dans le dépôt (pas dans le paquet que vous
-voulez vérifier), puis, dans le dossier des trois fichiers :
+**Avec le script d’installation.** Prenez le script de l’étiquette de la version à vérifier.
+Gardez-le à part du contenu de l’archive. Dans le dossier des trois fichiers, remplacez le
+numéro d’exemple et le nom du paquet par ceux de votre version et de votre machine.
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
-bash install.sh --verifier rtkc-station-c-<version>-<cible>.tar.gz
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
+bash install.sh --verifier rtkc-station-c-1.0.0-rc.2-x86_64-unknown-linux-musl.tar.gz
 ```
 
 Rien n'est installé, et `sudo` n'est pas nécessaire. La réponse attendue est une ligne
@@ -545,8 +549,12 @@ lecture des réglages, dans `c_port/station-reseau/src/st_vigie.c`.
 **Après une mise à jour faite depuis la page (ou par le hub) :** la nouvelle version n'est gardée que
 si la base diffuse comme avant. Sinon la Station relance d'abord la nouvelle version, puis revient
 seule à l'ancienne, un quart d'heure environ après la mise à jour. Une Station sans récepteur, à régler
-ou déjà muette se met à jour aussi, depuis la page comme par le hub. Pour choisir vous-même la
-version :
+ou déjà muette se met à jour aussi, depuis la page comme par le hub. Pour choisir vous-même
+la version, téléchargez son script dans un dossier vide. Remplacez le numéro aux deux endroits.
+
+```sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
 
 ```sh
 sudo bash install.sh --version 1.0.0-rc.2

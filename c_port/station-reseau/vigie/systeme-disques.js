@@ -110,6 +110,8 @@
       seuilJours: function (n, j) { return n + " jour" + (n > 1 ? "s effacés" : " effacé") + " faute de place depuis le démarrage, le dernier : " + j + "."; },
       volumes: "Volumes", vCols: ["Point de montage", "Libre", "Taille", "Écriture", "Alerte"], oui: "oui", non: "lecture seule",
       alerte: { critical: "remplissage critique", warning: "presque plein" }, aucuneAlerte: "—",
+      conseilDisque: "Pour limiter l’usure de la carte SD, nous conseillons un SSD sur le port USB 3 bleu ou un NVMe pour les enregistrements et les calculs de position.",
+      masquerConseil: "Masquer ce conseil",
       ssdAlerte: function (d) { return d + " : données sur carte SD alors qu'un SSD est disponible."; }
     },
     en: {
@@ -202,6 +204,8 @@
       seuilJours: function (n, j) { return n + " day" + (n > 1 ? "s" : "") + " deleted for lack of space since startup, the last one: " + j + "."; },
       volumes: "Volumes", vCols: ["Mount point", "Free", "Size", "Writing", "Alert"], oui: "yes", non: "read-only",
       alerte: { critical: "critical filling", warning: "almost full" }, aucuneAlerte: "—",
+      conseilDisque: "To reduce SD card wear, we recommend an SSD on the blue USB 3 port or an NVMe drive for recordings and position calculations.",
+      masquerConseil: "Hide this tip",
       ssdAlerte: function (d) { return d + ": data on an SD card while an SSD is available."; }
     }
   };
@@ -421,6 +425,20 @@
     });
   }
 
+  // Le choix reste dans ce navigateur. Si le stockage local est bloqué, le garder jusqu’au rechargement.
+  var cleConseil = "rtkc.conseilDisqueMasque", conseilMasque = false;
+  try { conseilMasque = localStorage.getItem(cleConseil) === "1"; } catch (e) { }
+
+  function conseilDisque(lg, p) {
+    var st = stock(p), t = T[lg];
+    if (conseilMasque || !st || !st.available || !sorties(p).some(function (x) { return !x.suspendu; })) { return ""; }
+    var racine = volumeDonnees(p, "/");
+    if (!racine || racine.d.kind !== "SD") { return ""; }
+    return '<div class="c12" data-conseil-disque style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+      '<p style="flex:1 1 32em;margin:0;color:var(--ink2);line-height:1.55">' + esc(t.conseilDisque) + "</p>" +
+      S.btn(t.masquerConseil, null, "ghost", null, " data-masquer-conseil") + "</div>";
+  }
+
   function ssd(lg, p) {
     var t = T[lg], st = stock(p) || {};
     var al = (st.placements || []).filter(function (x) { return x.sd_with_ssd_available; }).map(function (x) {
@@ -444,7 +462,7 @@
 
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + disques(lg, p) + usage(lg, p) + conservation(lg, d) + "</div>" +
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + conseilDisque(lg, p) + disques(lg, p) + usage(lg, p) + conservation(lg, d) + "</div>" +
       "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + cartePleine(lg, d) + volumes(lg, p) + ssd(lg, p) + "</div>";
     return S.inks(S.svgvars(html));
   }
@@ -706,6 +724,14 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    var masquer = main.querySelector("[data-masquer-conseil]");
+    if (masquer) {
+      masquer.addEventListener("click", function () {
+        conseilMasque = true;
+        try { localStorage.setItem(cleConseil, "1"); } catch (e) { }
+        masquer.closest("[data-conseil-disque]").remove();
+      });
+    }
     var pl = main.querySelector("[data-place]");
     if (pl) { pl.addEventListener("click", function () { place(o, d); }); }
     var en = main.querySelector("[data-enregistrer]");

@@ -382,6 +382,57 @@ async function dureeLongue(nav) {
 }
 
 // Sur un téléphone, les deux choix se lisent en entier. Déplacement vers un SSD : bouton seulement avec son contrôleur.
+async function conseilDisque(nav) {
+  for (const [lg, bouton, texte] of [
+    ['fr', 'Masquer ce conseil', 'Pour limiter l’usure de la carte SD, nous conseillons un SSD sur le port USB 3 bleu ou un NVMe pour les enregistrements et les calculs de position.'],
+    ['en', 'Hide this tip', 'To reduce SD card wear, we recommend an SSD on the blue USB 3 port or an NVMe drive for recordings and position calculations.']
+  ]) {
+    const s = station(), piste = s.pipelines[0], carte = { device: '/dev/mmcblk0', kind: 'SD', size_bytes: 32e9,
+      volumes: [{ mount: '/', total_bytes: 31e9, free_bytes: 20e9, used_pct: 35, alert: 'ok', writable: true }] };
+    s.disques = [carte];
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg);
+    const page = bloc.page(), avis = main.locator('[data-conseil-disque]');
+    async function verifier(n, raison) {
+      await main.locator('[data-enregistrer]').waitFor();
+      eq(await avis.count(), n, lg + ' · conseil stockage · ' + raison);
+    }
+    try {
+      await verifier(1, 'unique pour plusieurs enregistrements');
+      if (!await avis.count()) continue;
+      eq(await avis.locator('p').innerText(), texte, lg + ' · texte du conseil');
+      eq(await avis.evaluate((el) => !!el.closest('[role="alert"]') || !!el.querySelector('[role="alert"]')), false, lg + ' · hors alertes');
+      await page.setViewportSize({ width: 390, height: 844 });
+      ok(await avis.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), lg + ' · conseil entier à 390 px');
+      const froid = async (n, raison) => { await page.reload(); await verifier(n, raison); };
+      s.disques = [];
+      await froid(0, 'disque inconnu');
+      s.disques = [carte];
+      for (const type of ['SSD', 'eMMC']) {
+        carte.kind = type;
+        await froid(0, 'système sur ' + type);
+      }
+      carte.kind = 'SD';
+      carte.volumes[0].mount = '/mnt/sd';
+      await froid(0, 'SD sans le système');
+      carte.volumes[0].mount = '/';
+      s.pipelines = [piste];
+      piste.enabled = false;
+      await froid(0, 'récepteur suspendu');
+      piste.enabled = true;
+      piste.outputs = [rtcm(0, 'essai', 7, { enabled: false })];
+      await froid(0, 'enregistrement suspendu');
+      piste.outputs = [rtcm(0, 'essai', 7)];
+      await froid(1, 'RTCM seul');
+      piste.outputs = [rinex(0, 'essai', 7)];
+      await froid(1, 'RINEX seul');
+      await avis.getByRole('button', { name: bouton, exact: true }).click();
+      await verifier(0, 'masquage immédiat');
+      await froid(0, 'masquage conservé après rechargement');
+      eq(s.envois, [], lg + ' · aucune écriture à la Station');
+    } finally { await ctx.close(); }
+  }
+}
+
 async function telephoneEtSsd(nav) {
   for (const lg of ['fr', 'en']) {
     const s = station();
@@ -654,7 +705,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, telephoneEtSsd, dureeLongue, cartePleine, clocheEtAccueil, secondDisque, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, conseilDisque, telephoneEtSsd, dureeLongue, cartePleine, clocheEtAccueil, secondDisque, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }

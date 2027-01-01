@@ -94,18 +94,35 @@ ligne avec `--sans-pare-feu` ; le service tourne et la page répond. Aucun réce
 
 ## Installation
 
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
+
 Il faut une machine Linux avec systemd (Raspberry Pi, PC, serveur ; Debian, Ubuntu, Raspberry Pi OS,
 Armbian…) et un accès à Internet. Sur un système minimal, installez d'abord les outils du script :
 
 ```sh
-sudo apt update && sudo apt install -y curl openssl python3
+sudo apt update
+```
+
+```sh
+sudo apt install -y curl openssl python3 less
 ```
 
 Puis installez la version candidate :
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
 less install.sh                                   # le lire avant de le lancer
+```
+
+```sh
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
@@ -137,10 +154,9 @@ vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi 
 revenir : `sudo bash install.sh --rollback`. Si le récepteur n'envoie pas encore du RTCM 3 (par
 exemple le format brut d'Unicore), la reprise s'arrête et RTKBase reste en service.
 
-**Autres façons d'installer** : hors ligne, depuis un paquet
-[téléchargé et vérifié](docs/publication.md) (`--binary <fichier>`) ; ou en construisant la Station
-sur la machine (`--from-source`), avec `git` et gcc 14 ou clang 18, donc Debian 13, Ubuntu 24.04 ou
-plus récent.
+**Hors ligne.** Vérifiez d’abord la signature et l’empreinte du paquet
+[selon le guide de publication](docs/publication.md). Utilisez `--binary` uniquement avec le
+programme extrait de ce paquet vérifié. Cette option ne refait pas le contrôle.
 
 Sans systemd, une image de conteneur est prévue : [`deploy/station/conteneur/`](deploy/station/conteneur/README.md).
 

@@ -57,17 +57,37 @@ class NumeroDemande(unittest.TestCase):
 
 
 class CommandesDeLaDocumentation(unittest.TestCase):
+    @staticmethod
+    def installations(texte):
+        # Une commande par bloc. Garder la dernière étiquette téléchargée, même si
+        # une lecture du script sépare le téléchargement de l’installation.
+        script = None
+        for commandes in re.findall(r"```\w*\n(.*?)```", texte, re.S):
+            for ligne in commandes.splitlines():
+                source = re.search(r"/raw/([^/\s]+)/deploy/station/install\.sh", ligne)
+                if source:
+                    script = source.group(1)
+                version = re.search(r"install\.sh --version (\S+)", ligne)
+                if script and version:
+                    yield script, version.group(1)
+
+    def test_deux_versions_dans_une_page(self):
+        def bloc(commande):
+            return f"```sh\n{commande}\n```\n"
+        a = bloc("curl -fsSLO /raw/v1.0.0/deploy/station/install.sh") + bloc("less install.sh")
+        b = bloc("curl -fsSLO /raw/v1.0.1/deploy/station/install.sh\nsudo bash install.sh --version 1.0.0")
+        texte = a + bloc("sudo bash install.sh --version 1.0.0") + b
+        self.assertEqual(list(self.installations(texte)), [("v1.0.0", "1.0.0"), ("v1.0.1", "1.0.0")])
+
     def test_script_de_la_version(self):
         depot, vus = pathlib.Path(__file__).resolve().parents[2], set()
         for page in [*depot.glob("*.md"), *(depot / "docs").rglob("*.md")]:
-            nom = str(page.relative_to(depot))
-            for commandes in re.findall(r"```\w*\n(.*?)```", page.read_text(encoding="utf-8"), re.S):
-                script = re.search(r"/raw/([^/\s]+)/deploy/station/install\.sh", commandes)
-                version = re.search(r"install\.sh --version (\S+)", commandes)
-                if script and version:
-                    vus.add(nom)
-                    with self.subTest(nom):
-                        self.assertEqual(script.group(1), "v" + version.group(1))
+            nom = page.relative_to(depot).as_posix()
+            for script, version in self.installations(page.read_text(encoding="utf-8")):
+                vus.add(nom)
+                with self.subTest(nom):
+                    self.assertRegex(version, r"^\d+\.\d+\.\d+(?:-rc\.\d+)?$")
+                    self.assertEqual(script, "v" + version)
         self.assertLessEqual({"README.md", "README.en.md", "INSTALL.md", "docs/station/INSTALLATION.md",
                               "docs/guides/installer-station.md"}, vus)
 

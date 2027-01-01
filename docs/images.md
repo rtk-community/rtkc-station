@@ -54,6 +54,13 @@ ce compte, ou un autre nom de machine (minuscules, chiffres et tirets seulement)
 une fois, puis effacé. Un mot de passe y est refusé. Une seule erreur fait refuser tout le fichier ;
 la raison : `journalctl -u rtkc-premier-demarrage`.
 
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
+
 ## Ce qui est réglé d'avance
 
 - Pare-feu fermé, sauf l'interface, les sorties locales et SSH depuis le réseau local.
@@ -82,7 +89,13 @@ Sur une machine Debian 13 (arm64 de préférence), avec les paquets listés dans
 
 ```sh
 sudo deploy/station/image/construire.sh orange-pi-zero3 sortie --paquet rtkc-station-c-X.Y.Z-aarch64-unknown-linux-musl.tar.gz
+```
+
+```sh
 sudo deploy/station/image/essai-demarrage.sh sortie/<image>.img virt journaux     # raspi3b pour Raspberry Pi
+```
+
+```sh
 sudo deploy/station/image/essai-local.sh <paquet de cette machine>  # sans Debian ni carte
 ```
 

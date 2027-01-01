@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Stockage. Les guides expliquent quand choisir un SSD ou un NVMe. Un conseil que vous pouvez masquer apparaît dans Disques si la Station enregistre avec le système sur carte SD.
+
 ## 1.0.0-rc.3 — 2 janvier 2027
 
 Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la

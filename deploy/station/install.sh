@@ -1777,5 +1777,6 @@ if [ ! -f "$ETC/station.toml" ] || ! runuser -u rtkc -- grep -qsE '^[[:space:]]*
     fi
   fi
 fi
+echo "  Pour limiter l’usure de la carte SD, nous conseillons un SSD sur le port USB 3 bleu ou un NVMe pour les enregistrements et les calculs de position."
 # --- première connexion : fin ---
 echo "  journal : journalctl -u rtkc-station -f"

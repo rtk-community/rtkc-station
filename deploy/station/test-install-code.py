@@ -170,6 +170,15 @@ class RetourAncien(unittest.TestCase):
 
 
 class PremiereConnexion(unittest.TestCase):
+    def test_conseil_disque_une_fois(self):
+        for config in (None, NEUVE):
+            with self.subTest(configuration=config is not None):
+                p = fin(0, config=config)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                conseil = ("Pour limiter l’usure de la carte SD, nous conseillons un SSD sur le port USB 3 bleu "
+                           "ou un NVMe pour les enregistrements et les calculs de position.")
+                self.assertEqual(p.stdout.count(conseil), 1, p.stdout)
+
     def test_code_attendu(self):
         for vides in (0, 1, 9):
             with self.subTest(vides=vides):

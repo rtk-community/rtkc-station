@@ -11,13 +11,26 @@
 
 Il n'y a qu'une Station : un seul programme, toutes les fonctions d'origine, un récepteur au départ.
 
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
+
 Pour toute machine Linux avec systemd (Raspberry Pi 64 ou 32 bits, sauf Pi 1, Zero et Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
 less install.sh            # le lire avant de le lancer
+```
+
+```sh
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
@@ -71,6 +84,32 @@ liées en statique : rien à installer sur la machine. Leurs licences, et celle 
 d'après un autre projet ([`THIRD_PARTY.md`](THIRD_PARTY.md)), sont dans le dossier `licences/` du
 paquet (à partir de la 1.0.0-rc.2).
 
+### Sauvegarder et vérifier une restauration
+
+Commencez par [configurer la sauvegarde](docs/guides/sauvegarde-station.md). Pour créer une
+copie à la demande, utilisez le compte du service et son dossier de données.
+
+```sh
+sudo -u rtkc -H env STATION_BASE_DIR=/var/lib/rtkc-station \
+  rtkc-station --config /etc/rtkc-station/station.toml --backup-now
+```
+
+Gardez l’archive et la clé privée séparément. Vérifiez aussi l’historique des sauvegardes automatiques.
+Sur votre PC équipé du programme, adaptez les noms des deux fichiers. Lisez la liste, puis extrayez
+les fichiers dans un dossier qui n’existe pas encore.
+
+```sh
+rtkc-station --list-backup archive.age --identity cle-station.txt
+```
+
+```sh
+rtkc-station --restore-backup archive.age --identity cle-station.txt --to dossier-neuf
+```
+
+Contrôlez le contenu avant de remplacer quoi que ce soit. La Station doit être arrêtée pour recopier
+les fichiers. Pour revenir à une version précédente, vérifiez la compatibilité des réglages et installez
+la version signée choisie avec son propre script. `--rollback` sert uniquement au retour à RTKBase.
+
 ### Construire et essayer depuis les sources
 
 Prérequis (Ubuntu 24.04) : gcc-14, clang-18, valgrind, python3 (avec `python3-cryptography`),
@@ -79,10 +118,25 @@ libevent 2.1, OpenSSL 3, zlib (paquets `-dev`), et Rust à la version fixée par
 
 ```sh
 cargo fetch --locked --manifest-path oracle/Cargo.toml   # une fois : dépendances de la référence Rust
+```
+
+```sh
 for o in c_port/oracle-station*/; do cargo fetch --locked --manifest-path "$o/Cargo.toml"; done
+```
+
+```sh
 make -C c_port                             # toute la Station C
+```
+
+```sh
 make -C c_port test                        # oracles -> corpus -> comparaison, puis bancs (127.0.0.1)
+```
+
+```sh
 make -C c_port normes asan valgrind fuzz   # preuves complètes
+```
+
+```sh
 (cd oracle && cargo test --locked --workspace)   # essais de la Station Rust de référence
 ```
 
@@ -101,12 +155,24 @@ avec [`c_port/station-paquet/construire.sh`](c_port/station-paquet/construire.sh
 
 There is one Station: a single program, every feature from the start, one receiver to begin with.
 
+**Recommended storage.** The Station works with an SD card. Continuous recording and position
+calculations write data frequently. To reduce card wear, consider an **SSD on the blue USB 3 port**
+or an **NVMe drive** if supported. Ideally, put the system and recordings on that drive.
+Alternatively, keep the system on the card and use the drive for recordings and calculation files.
+Use the official Raspberry Pi power supply. Keep a backup of your settings on a separate device.
+
 For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero and Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+```
+
+```sh
 less install.sh            # read it before running it
+```
+
+```sh
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
@@ -156,6 +222,32 @@ statically linked: nothing to install on the machine. Their licenses, and the on
 rewritten from another project ([`THIRD_PARTY.md`](THIRD_PARTY.md), in French), are in the `licences/` folder of
 the package (from 1.0.0-rc.2 on).
 
+### Back up and verify a restore
+
+First [configure backups](docs/guides/sauvegarde-station.md) (guide in French). For an on-demand
+copy, use the service account and its data directory.
+
+```sh
+sudo -u rtkc -H env STATION_BASE_DIR=/var/lib/rtkc-station \
+  rtkc-station --config /etc/rtkc-station/station.toml --backup-now
+```
+
+Store the archive and private key separately. Also check the automatic backup history.
+On a PC with the program installed, replace both example filenames. List the contents, then extract
+the files into a directory that does not exist yet.
+
+```sh
+rtkc-station --list-backup archive.age --identity cle-station.txt
+```
+
+```sh
+rtkc-station --restore-backup archive.age --identity cle-station.txt --to dossier-neuf
+```
+
+Check the contents before replacing anything. Stop Station before copying files back.
+To return to an earlier version, check settings compatibility and install the chosen signed
+release with its matching script. Use `--rollback` only to return to RTKBase.
+
 ### Building and testing from source
 
 Requirements (Ubuntu 24.04): gcc-14, clang-18, valgrind, python3 (with `python3-cryptography`),
@@ -164,10 +256,25 @@ libevent 2.1, OpenSSL 3, zlib (`-dev` packages), and Rust at the version set by
 
 ```sh
 cargo fetch --locked --manifest-path oracle/Cargo.toml   # once: dependencies of the Rust reference
+```
+
+```sh
 for o in c_port/oracle-station*/; do cargo fetch --locked --manifest-path "$o/Cargo.toml"; done
+```
+
+```sh
 make -C c_port                             # the whole C Station
+```
+
+```sh
 make -C c_port test                        # oracles -> corpus -> comparison, then test benches (127.0.0.1)
+```
+
+```sh
 make -C c_port normes asan valgrind fuzz   # full proofs
+```
+
+```sh
 (cd oracle && cargo test --locked --workspace)   # tests of the Rust reference Station
 ```
 

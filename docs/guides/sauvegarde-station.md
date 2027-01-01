@@ -47,6 +47,13 @@ La suite de ce guide décrit la sauvegarde chiffrée **automatique**, facultativ
 n'est allumé par défaut : tant que la section `[backup]` de `station.toml` est absente ou en
 commentaire, la Station ne sauvegarde et n'envoie rien nulle part.
 
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
+
 ## 1. Ce qui est sauvegardé
 
 Dans une archive **chiffrée** (programme `age`), la Station met :
@@ -113,10 +120,22 @@ au loin avec elle. Clé USB branchée et montée, sur la Station :
 
 ```bash
 sudo install -d -m 0700 -o rtkc -g rtkc /media/usb/rtkc-station
+```
+
+```bash
 sudo mkdir -p /etc/systemd/system/rtkc-station.service.d
+```
+
+```bash
 printf '[Service]\nReadWritePaths=-/media/usb/rtkc-station\n' |
   sudo tee /etc/systemd/system/rtkc-station.service.d/sauvegarde.conf
+```
+
+```bash
 sudo systemctl daemon-reload
+```
+
+```bash
 sudo systemctl restart rtkc-station
 ```
 
@@ -160,6 +179,9 @@ Sur la Station :
 
 ```bash
 sudo apt install rclone
+```
+
+```bash
 sudo -u rtkc -H rclone config
 ```
 
@@ -254,6 +276,9 @@ Sur votre PC, avec la clé privée :
 
 ```bash
 rtkc-station --list-backup archive.age --identity cle-station.txt
+```
+
+```bash
 rtkc-station --restore-backup archive.age --identity cle-station.txt --to dossier-neuf
 ```
 

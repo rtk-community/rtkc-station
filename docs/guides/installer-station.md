@@ -9,9 +9,14 @@ et aussi sur toute machine Linux avec systemd.
 - **Suffit** : Raspberry Pi Zero 2 W ou Pi 3B+, avec une carte microSD industrielle.
 - **Recommandé** : Raspberry Pi 4 (2 Go) ou Pi 5 (4 Go), **câble réseau**, alimentation
   officielle.
-- **Avec enregistrements** (RINEX, fichiers RTCM horaires) : un disque SSD en USB plutôt qu'une
-  carte.
 - La Station utilise environ 20 Mo de mémoire pour relayer un récepteur vers trois casters.
+
+**Stockage conseillé.** La Station fonctionne sur carte SD. Les enregistrements jour et nuit et
+les calculs de position écrivent souvent sur le disque. Pour limiter l’usure de la carte, préférez
+un **SSD sur le port USB 3 bleu** ou un **NVMe** si la machine le permet. Installez si possible
+le système et les enregistrements sur ce disque. Sinon, gardez le système sur la carte et placez
+les enregistrements et les fichiers de calcul sur le disque. Utilisez l’alimentation officielle du
+Raspberry Pi. Gardez une sauvegarde des réglages sur un autre support.
 
 Le récepteur envoie du **RTCM 3**, ou ses données brutes telles que RTKBase les règle (UBX d'un
 u-blox, SBF d'un Septentrio) : la Station les convertit elle-même.
@@ -60,7 +65,13 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 
    ```bash
    curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+   ```
+
+   ```bash
    less install.sh
+   ```
+
+   ```bash
    sudo bash install.sh --version 1.0.0-rc.2
    ```
 
@@ -137,9 +148,9 @@ Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.
 script (`RTKC_RELEASES_URL`) : <https://github.com/rtk-community/rtkc-station/releases>. La
 version candidate à prendre est la 1.0.0-rc.2. Il n'y a pas encore de version définitive : sans
 numéro, le script ne trouve rien ; il faut donner celui de la version candidate
-(`--version 1.0.0-rc.2`). Deux autres voies restent possibles : `--from-source`
-(construction de la Station C sur place : gcc 14 ou clang 18, donc Raspberry Pi OS fondé sur
-Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
+(`--version 1.0.0-rc.2`). Pour une installation hors ligne, vérifiez la signature et l’empreinte
+du paquet avant d’en extraire le programme. L’option `--binary` suppose que vous avez déjà
+fait ce contrôle. Voir le [guide de publication](../publication.md) et
 `deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
 
 ## 4. Remplacer RTKBase sur le même Pi
