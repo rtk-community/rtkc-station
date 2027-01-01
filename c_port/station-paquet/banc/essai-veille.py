@@ -42,7 +42,11 @@ class Versions(unittest.TestCase):
             self.assertEqual(self.v.index_apk("armv7", sorted(self.paquets)), self.index("armv7"))
         commande = client.call_args.args[0]
         self.assertIn(image, commande)
+        script = commande[commande.index("-ec") + 1]
+        self.assertIn("--initdb --no-network --no-scripts add", script)
         self.assertNotIn("--initdb", commande)
+        self.assertIn("list", commande)
+        self.assertIn("--available", commande)
         self.assertIn(depot, commande)
         self.assertIn("/usr/share/apk/keys/armv7", commande)
         self.assertNotIn("--allow-untrusted", commande)

@@ -27,9 +27,13 @@ def index_apk(arch, noms):
     image, depot = sources()
     # Lire l'index depuis une racine vide. Les paquets de l'image du lecteur
     # pourraient sinon donner une seconde version, voire une autre architecture.
+    # Avec apk 2.14, list ne sait pas créer sa base. L'initialiser hors ligne,
+    # sans ajouter le moindre paquet. Le dépôt et les noms restent des arguments.
+    lire = ('apk --arch "$1" --root /racine --initdb --no-network --no-scripts add >/dev/null\n'
+            'shift\nexec apk "$@"')
     commande = ["docker", "run", "--rm", "--read-only", "--tmpfs", "/racine:rw,nosuid,nodev",
-                "--tmpfs", "/tmp:rw,nosuid,nodev", image,
-                "apk", "--arch", arch, "--root", "/racine",
+                "--tmpfs", "/tmp:rw,nosuid,nodev", image, "sh", "-ec", lire, "veille", arch,
+                "--arch", arch, "--root", "/racine",
                 "--keys-dir", "/usr/share/apk/keys/" + arch, "-X", depot,
                 "--no-cache", "list", "--available", *noms]
     return subprocess.run(commande, text=True, capture_output=True, check=True, timeout=100).stdout
