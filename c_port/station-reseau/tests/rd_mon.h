@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lecture des états de surveillance du corpus (écrits par m_monitor.rs : w_host, w_pipes,
  * w_alerts). Tout est alloué par case_alloc (libéré à la fin du cas), sauf les alertes. */
 #ifndef RD_MON_H

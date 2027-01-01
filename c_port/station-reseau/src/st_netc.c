@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Clients réseau des alertes : POST HTTP comme reqwest, envoi SMTP comme lettre (lot A,
  * tranche 2). Voir st_netc.h. */
 #define _POSIX_C_SOURCE 200809L
@@ -40,7 +40,7 @@
  * `MAIL_TOTAL` de notify.rs. Sans elle, un serveur muet, ou qui répond au compte-gouttes sans jamais
  * finir, bloquait l'envoi et toute la file des alertes derrière lui. Réduite par les essais. */
 static unsigned smtp_total_s = 60;
-/* Agent HTTP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
+/* Agent HTTP : nouveau nom dans le programme unique, ancien nom de l'oracle ailleurs. */
 #define USER_AGENT st_prov_texte("RtkcStation/" ST_VERSION, "RTKCStation/" ST_VERSION)
 
 /* ---- TLS --------------------------------------------------------------------------------- */

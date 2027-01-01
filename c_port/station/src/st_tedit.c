@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Document TOML sans perte (voir st_tedit.h). Suit toml_edit 0.25.19 : parser/document.rs,
  * key.rs, value.rs, array.rs, inline_table.rs (portée des décors), table.rs, inline_table.rs,
  * array.rs (insert, remove), encode.rs (Display) ; lexèmes de toml_parser 1.1.5 (lexer/mod.rs,

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Données de la maquette Vigie, propres à la Station C (sans équivalent Rust, décision du
- * propriétaire du 13/12/2026 : « on construit tout », en C23 seulement).
+ * Copyright (C) 2024-2026 RTK Community */
+/* Données de la maquette Vigie, propres à la Station C (sans équivalent Rust, « on construit tout »,
+ * en C23 seulement).
  *
  * - Réglages propres au C : fichier `vigie.json` du dossier de la configuration, jamais
  *   `station.toml` (le Rust le lit avec `deny_unknown_fields` : une clé de plus l'empêcherait de
@@ -276,7 +276,7 @@ void st_vigie_access_note(st_vigie *v, const char *ip, bool session, bool relaye
 void st_vigie_access_login(st_vigie *v, const char *ip, bool accepted, int64_t now_ms);
 /* `GET /api/vigie/access?days=30` (mot de passe) : `enabled`, `days`, `keep_days`, `dropped`,
  * `entries[]` {`t` (heure), `ip`, `first_ms`, `last_ms`, `requests`, `session`, `relayed`, `logins`,
- * `refused`} ; `logins` et `refused` manquent dans les lignes écrites avant leur ajout (16/12/2026). */
+ * `refused`} ; `logins` et `refused` manquent dans les lignes écrites avant leur ajout. */
 [[nodiscard]] sj *st_vigie_access(const st_vigie *v, uint64_t days, int64_t now_ms);
 
 /* ---- Groupe « flux » (pages Flux) ------------------------------------------------------------ */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Exécutable de la Station (lot A, tranche 2, point 7) : analyse des arguments de
  * crates/station/src/lib.rs (`main`), commandes hors service, écriture de la configuration
  * comme `toml::to_string_pretty`, parties de l'assistant de mise en route (setup.rs :

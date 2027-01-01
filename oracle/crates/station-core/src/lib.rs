@@ -249,7 +249,7 @@ pub async fn run(edition: Edition, config_path: &Path) -> Result<()> {
         env!("CARGO_PKG_VERSION"),
         cfg.api.listen
     );
-    // Connexion (décision du propriétaire, 11/11/2026) : un seul mot de passe, demandé une fois.
+    // Connexion : un seul mot de passe, demandé une fois.
     if cfg.api.admin_without_code || cfg.api.local_without_code {
         tracing::info!("[api] admin_without_code / local_without_code : anciens réglages du code d'action, sans effet (la connexion par mot de passe les remplace)");
     }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Valeur JSON à la manière de `serde_json::Value` 1.0.154 (sans `preserve_order` ni
  * `float_roundtrip`, comme dans le graphe de station-core) : objets triés par clé (BTreeMap,
  * octets), nombres PosInt (u64) / NegInt (i64) / Float (f64 fini), lecture `from_str`/`from_slice`

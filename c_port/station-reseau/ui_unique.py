@@ -2,7 +2,7 @@
 l'interface Rust (crates/station-core/src/ui), que la Station C sert sinon octet pour octet. Le banc
 api.py applique les mêmes remplacements à ce que sert le Rust avant de comparer.
 
-Décision du propriétaire du 16/12/2026 : plus de mode simple/pro, tout est pro d'origine.
+Plus de mode simple/pro, tout est pro d'origine.
 - Les réglages avancés (récepteurs ajoutés, secours, réglages experts) sont toujours affichés
   (`mode` de /api/settings vaut toujours « pro »).
 - Plus de carte « Mode de la Station » dans la page Réglages.

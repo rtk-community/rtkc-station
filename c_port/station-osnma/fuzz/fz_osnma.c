@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* libFuzzer : entrées extérieures d'OSNMA en lecture seule. FZ_CIBLE : 0 = bloc seul (st_osnma_parse),
  * 1 = flux d'octets d'une entrée (prise st_osnma_tap, morceaux de taille tirée dans l'entrée),
  * 2 = osnma.json (réglages), 3 = vue en JSON avec des réglages et une date tirés, 4 = filtre de blocage

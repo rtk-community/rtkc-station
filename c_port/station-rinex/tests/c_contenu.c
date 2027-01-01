@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : exactitude du contenu des fichiers RINEX. Passage de minuit UTC avec
  * GLONASS (vraie tâche de sortie, puis tampons fabriqués), pertes de verrouillage (LLI), phase
  * GLONASS des MSM4, contrôle d'un fichier coupé ou incomplet.

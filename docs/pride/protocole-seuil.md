@@ -1,6 +1,6 @@
 # Protocole : quand dire « vérifiée par PRIDE »
 
-Écrit et commité **seul**, avant toute comparaison entre notre calcul et PRIDE (31/12/2026). Il ne se
+Écrit et commité **seul**, avant toute comparaison entre notre calcul et PRIDE. Il ne se
 modifie plus après la première mesure : tout écart au protocole s'écrit dans le rapport. Tant que
 l'épreuve n'est pas passée, **aucun texte ne dit « vérifiée par PRIDE »**.
 
@@ -80,7 +80,7 @@ Un tableau par cas, avec **chaque** mauvais cas et chaque désaccord nommés (st
 moyenne qui les cache ; les durées et la mémoire de PRIDE ; les retouches des fichiers ; les écarts au
 protocole. Les mesures elles-mêmes ne sont pas copiées dans le dépôt : adresses et empreintes SHA-256.
 
-## Correction avant toute mesure (31/12/2026)
+## Correction avant toute mesure
 
 Aucune comparaison n'a encore été faite. Deux points changent, et seulement eux :
 

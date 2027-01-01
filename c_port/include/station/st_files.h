@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/archive_dir.rs (dossiers ouverts sans suivre leurs ancêtres, ajout et
  * lecture sans suivre le nom final, publication atomique, purge bornée d'un jour) et de
  * station-core/src/config_file.rs (lectures bornées, secrets privés 0600 dans un dossier 0700,

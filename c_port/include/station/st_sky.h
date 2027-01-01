@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/sky.rs : le ciel vu par l'antenne (azimut, élévation, C/N0) calculé
  * depuis le flux RTCM (Feeder de gnss-engine), et le contrôle autonome (SPP toutes les 30 s,
  * médiane ENU par rapport à la position déclarée). */

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Accord de la Station aux mises à jour proposées par le hub (page Vigie Système › Mises à jour),
 de bout en bout, sur 127.0.0.1 seulement : la vraie Station C, un faux hub local (même forme que le
 banc station-majour/banc/majour.py) et un faux paquet signé par une clé Ed25519 tirée pour l'essai

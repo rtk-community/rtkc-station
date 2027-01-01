@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Entier non signé de 128 bits fait de deux entiers de 64 bits, pour les cibles 32 bits (armv7)
  * où `unsigned __int128` n'existe pas. Seules les opérations dont la Station a besoin (lecture TOML,
  * réglages, `Duration::from_secs_f64`) ; chacune rend exactement ce que rendait le calcul sur

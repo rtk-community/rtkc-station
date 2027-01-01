@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/agents.rs, agents/coordinate.rs et agents/observation.rs (lot A,
  * tranche 2, point 6) : six agents internes (signal, flux, matériel, position, enregistrements,
  * coordinateur), apprentissage du ciel par créneau de jour sidéral, hystérésis des diagnostics,

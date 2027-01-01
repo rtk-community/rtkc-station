@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/rinex.rs, parties synchrones (lot A, tranche 1) : noms IGS longs,
  * marqueur, jours, tampon RTCM d'une période sur disque (`open_spool`, `finish_spool`),
  * relecture en deux passes (types d'observation et canaux, puis écriture au fil de l'eau ; même

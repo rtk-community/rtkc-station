@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : receivers.rs (voir oracle-station-chaines/src/m_rx.rs). */
 #include <stdlib.h>
 #include <string.h>

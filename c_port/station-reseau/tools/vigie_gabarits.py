@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Gabarits communs des pages Vigie de la Station C, tirés des maquettes : vigie/gabarits.js.
 
 Usage : python3 -I tools/vigie_gabarits.py DOSSIER_DES_MAQUETTES_DE_LA_STATION > vigie/gabarits.js

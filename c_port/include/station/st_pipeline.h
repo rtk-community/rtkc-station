@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/pipeline.rs (`Processor` : filtre de la chaîne, réécriture de la
  * position et du matériel déclarés, identifiant de station, injection des 1005/1006, 1033 et
  * 1230, résumé des observations) et du `Shaper` d'output.rs (filtre propre à un caster,

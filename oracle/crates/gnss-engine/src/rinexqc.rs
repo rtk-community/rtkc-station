@@ -659,7 +659,7 @@ mod tests {
     }
 
     /// Identifiant de satellite de trois octets dont un caractère multi-octet (« Gé ») : signalé
-    /// comme illisible, sans panique (trouvé par mutation, audit du 10/11).
+    /// comme illisible, sans panique (trouvé par mutation).
     #[test]
     fn identifiant_de_satellite_non_ascii() {
         let mut s = sample("3.05", false);

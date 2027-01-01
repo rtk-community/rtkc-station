@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Catalogue des attributs style des maquettes Vigie de la Station, pour le contrôle de style des pages
 SANS MAQUETTE (scripts/test-station-vigie-sans-maquette.cjs) : une page sans maquette n'a le droit
 qu'aux attributs style recopiés tels quels d'un composant de maquette.

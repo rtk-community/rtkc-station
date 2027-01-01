@@ -645,7 +645,7 @@ mod tests {
         assert!(readonly_disks(&m, &[]).is_empty());
     }
 
-    /// Cas du poste d’essai (11/11) : SSD monté sur /mnt/rtkbase-ssd, lecture seule pour le service, RINEX
+    /// Cas du poste d’essai : SSD monté sur /mnt/rtkbase-ssd, lecture seule pour le service, RINEX
     /// en chemin relatif sur la carte SD.
     #[test]
     fn ssd_monte_mais_inutilise() {

@@ -167,7 +167,7 @@
   }
 
   // Liste des antennes de l'IGS : choix avec recherche, et centre de phase L1 (G01, nord, est,
-  // haut) rempli d'après la liste (retours du propriétaire du 30/11/2026, point 8). La liste vient
+  // haut) rempli d'après la liste. La liste vient
   // du fichier d'antennes de l'IGS téléchargé par la Station C (/api/antennes, réglage éteint par
   // défaut) ; la Station n'embarque plus d'extrait. Sans liste, la saisie libre reste possible.
   // ANT : état du téléchargement (null : la station ne sait pas télécharger) ; ANTLIST : liste.
@@ -389,7 +389,7 @@
       <div class="foot"><button type="submit" class="main">Changer le mot de passe</button><button type="button" data-cancel>Annuler</button></div>
     </form>`;
   }
-  // Périphériques USB (7/11) : chaque nom stable de /dev/serial/by-id, son port USB physique,
+  // Périphériques USB : chaque nom stable de /dev/serial/by-id, son port USB physique,
   // la chaîne qui le lit ; et les ports de la configuration qui ne sont plus branchés.
   function usbNow(n) {
     if (!n) return "";
@@ -565,7 +565,7 @@
     } catch (e) { SSRCHK = { id, at: Date.now(), ok: false, findings: ["station injoignable"] }; }
     render();
   }
-  // Mode base SSR, version simple (retour du propriétaire, 11/11 : « usine à gaz ») : au repos,
+  // Mode base SSR, version simple : au repos,
   // un titre, une pastille, une phrase, un bouton. Trois vrais prérequis seulement, ceux que
   // l'utilisateur fournit (récepteur compatible, modèle d'antenne, station reliée au hub) ; le
   // reste (même antenne, RINEX, répartition des flux) est fait par « Activer ». Le détail est
@@ -698,7 +698,7 @@
       tr: ["temps_reel", "Récepteur principal (A)", "Second récepteur (B), même antenne", "A et B reçoivent le même groupe d'antenne ; B complète les constellations que A n'émet pas et prend le relais si A se tait. Tous les casters de A reçoivent ce flux. B garde ses propres casters et enregistrements."],
       ssr: ["ssr", "Récepteur pour Centipède (A, UM982)", "Récepteur pour le SSR et le hub (B, mosaic-X5)", "Même groupe d'antenne, RINEX quotidien à 1 s sur B. Centipède passe en premier : pendant la maintenance de A (firmware…), B tient Centipède ; pendant les essais sur B, Centipède ne bouge pas (bouton « Secours » d'un récepteur pour faire autrement). Ensuite : « Déplacer » le caster Centipède sur A (présenté en ADVNULLANTENNA) et le caster du hub sur B (antenne réelle) ; l'antenne et son centre de phase se déclarent sur les deux récepteurs.", true],
     };
-    // Modèle appliqué aujourd'hui, lu dans la configuration réelle (retour du propriétaire, 11/11).
+    // Modèle appliqué aujourd'hui, lu dans la configuration réelle.
     const off = offIds(), present = own.filter((q) => !off.has(q.id)), absent = own.filter((q) => off.has(q.id));
     const grouped = own.filter((q) => q.station && q.station.antenna_group && own.some((r) => r !== q && r.station && r.station.antenna_group === q.station.antenna_group));
     const chained = own.some((q) => (q.complete || []).length || (q.secours || []).length);
@@ -878,7 +878,7 @@
   const drawRcvList = drawExt;
   let RCVACT = false;
 
-  // Position et antenne (retour du propriétaire, 11/11) : coordonnées à l'utilisateur connecté,
+  // Position et antenne : coordonnées à l'utilisateur connecté,
   // origine en clair (bouton pour l'indiquer), position calculée par le hub et écart s'ils sont
   // connus ; sans connexion, le dire plutôt que de ne rien montrer.
   function posBlock(p, st) {
@@ -931,7 +931,7 @@
     return j;
   }
   // Redessiné seulement si le contenu change : l'interrogation du hub toutes les 3 s effaçait la
-  // sélection du code, impossible à copier (retours du propriétaire du 30/11/2026, point 10).
+  // sélection du code, impossible à copier.
   function pairDraw() {
     const box = root() && root().querySelector("#pairbox"); if (!box) return;
     const h = pairState(); if (box.dataset.drawn === h) return;

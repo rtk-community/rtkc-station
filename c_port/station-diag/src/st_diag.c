@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag.rs : tâche du diagnostic (relevé des chaînes toutes les 5 s,
  * bilan toutes les 30 s, essais réseau toutes les 60 s, journal du noyau relu au plus toutes les
  * 60 s), `report()`, journaux (`logs`), rapport texte, démarrages de la machine.

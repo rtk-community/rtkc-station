@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/pairing.rs, partie sans réseau (lot A, tranche 2). Voir st_pairing.h. */
 #include "station/st_pairing.h"
 

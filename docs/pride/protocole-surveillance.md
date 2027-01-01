@@ -1,7 +1,6 @@
 # Protocole : surveillance d'une base (mouvement lent, contrôle par les voisines)
 
-À part du [protocole du seuil d'accord](protocole-seuil.md), commité **seul**, avant toute mesure
-(31/12/2026). Il ne se modifie plus après la première mesure ; tout écart s'écrit dans le rapport. Tant que
+À part du [protocole du seuil d'accord](protocole-seuil.md), commité **seul**, avant toute mesure. Il ne se modifie plus après la première mesure ; tout écart s'écrit dans le rapport. Tant que
 l'épreuve n'est pas passée, la surveillance **signale sans rien changer** et aucun texte ne promet de
 détecter un mouvement.
 

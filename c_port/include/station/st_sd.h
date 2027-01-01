@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Point 6 de la tranche 2 : ce que la Station fait tourner pour pilier.rs, system.rs, backup.rs,
  * agents.rs et diag.rs (état partagé, tâches et boucles libevent), tenu par l'API (st_api.c) et
  * lu par ses routes. Le Rust le lance depuis `lib.rs` (`run_service`, `start`) ; le C le crée

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag/redact.rs (masquage des secrets du diagnostic) et de la partie
  * pure de system.rs qu'il appelle (`system::redact` : codes `ABCDE-FGHJK`). Entrées et sorties
  * en UTF-8 valide (`&str`). Les chaînes rendues (terminées par un NUL, longueur dans *out_n si

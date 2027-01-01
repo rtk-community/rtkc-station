@@ -80,7 +80,7 @@ $(SRUI_C): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
 	@mkdir -p $(dir $@)
 	$(ST_GEN_UI) $@
 
-# Interface Vigie de la Station C (décision du propriétaire du 15/12/2026 : l'interface est celle des
+# Interface Vigie de la Station C (l'interface est celle des
 # programmes C23) : tout ce qui est dans station-reseau/vigie/ (pages .html, scripts .js, feuilles
 # .css), la liste des pages faites (pages.js, écrite ici) et les polices de c_port/vigie/polices,
 # intégrés au programme par vigie/embarquer.c (C23, sans #embed). Liste fermée à la construction :

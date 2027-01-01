@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Adresse locale qui ne répond pas aux connexions : file d'attente pleine, les demandes suivantes
  * restent sans réponse, comme avec une machine éteinte. Rien ne sort de la machine. */
 #ifndef ST_ESSAI_MUET_H

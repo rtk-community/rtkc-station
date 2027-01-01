@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C de l'appairage : clé tirée au hasard, aller-retour signature et
  * vérification, refus d'une signature altérée, vecteur de pairing-protocol (« G704-5RRN »). */
 #include <stdlib.h>
@@ -53,7 +53,7 @@ void run_c_specific(void)
     ge_ds_free(&nonce);
 
     /* Nom d'un hub trouvé (annonce /.well-known/rtkc-hub) : celui qu'il annonce, sinon, pour le
-     * programme unique, le nom du produit « RTKC Hub » (décision du 17/12/2026) ; jamais l'ancien nom
+     * programme unique, le nom du produit « RTKC Hub » ; jamais l'ancien nom
      * inventé par la Station. Les éditions gardent le texte exact du Rust (contre-épreuve plus bas). */
     st_prov_unique_set(true);
     struct {

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Essais unitaires de la liste des antennes téléchargée (include/station/st_antennes.h) :
  * contrôle de l'adresse, antennes.toml (lecture, écriture, refus), traitement d'un fichier reçu,
  * antennes-igs.json (écriture puis relecture, refus), réglages de la page, vue. Sans réseau : le

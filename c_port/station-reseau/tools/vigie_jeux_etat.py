@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux de comparaison des pages « État » de la Station (tests/vigie/etat-*.json) : réponses de l'API
 de la Station qui donnent les valeurs des maquettes (docs/maquettes/station-accueil/vigie/,
 generateur/subpages.py, complements.py, etats.py : mêmes satellites, mêmes récepteurs, mêmes sorties,

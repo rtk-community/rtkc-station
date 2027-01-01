@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité de system.rs et de storage_inventory.rs / storage_control.rs (voir
  * oracle-station-diag/src/m_system.rs). */
 #include "sd_th.h"

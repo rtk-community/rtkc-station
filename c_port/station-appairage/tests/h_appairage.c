@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Banc de parité de l'appairage (lot A, tranche 2) : voir oracle-station-appairage/src/m_pairing.rs. */
 #include <stdlib.h>
 #include <string.h>

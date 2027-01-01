@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Une mise à jour n'est confirmée que si la base diffuse comme avant. Une base déjà muette, sans récepteur ou
  * à régler se met à jour aussi, depuis la page ou par le hub. Horloge simulée, lancé dans un dossier vide. */
 #ifndef _GNU_SOURCE

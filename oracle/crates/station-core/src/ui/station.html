@@ -112,7 +112,7 @@
   .events { list-style: none; padding: 0; margin: 8px 0 0; }
   .events li { padding: 6px 0; border-bottom: 1px solid var(--line); }
   .events time { color: var(--muted); font-size: .85rem; margin-right: 8px; }
-  /* Animations validées sur les maquettes (décision du propriétaire du 08/12/2026) : elles montrent ce qui
+  /* Animations validées sur les maquettes : elles montrent ce qui
      vient de changer. « Réduire les animations » les coupe toutes. */
   main > * { animation: rise .45s cubic-bezier(.2, .7, .2, 1) both; }
   main > :nth-child(4) { animation-delay: .05s; } main > :nth-child(5) { animation-delay: .1s; } main > :nth-child(6) { animation-delay: .15s; }
@@ -418,7 +418,7 @@ function render(s) {
     $("p3").innerHTML = outs.map((x) => `<span class="dot ${lvlOf(x)}"></span> <span title="${esc(x.label)}">${esc(line(x).text)}</span>`).join("<br>");
   }
 
-  // Voyant et titre, cohérents avec les étapes 1·2·3 (décision du propriétaire, 10/11/2026) :
+  // Voyant et titre, cohérents avec les étapes 1·2·3 :
   // la station diffuse (récepteur reçu, au moins un caster relié) → vert. Tout est en ordre → le halo respire ;
   // il manque quelque chose (position, un caster, autre constat) → vert fixe et la phrase dit quoi.
   // Elle ne diffuse pas → comme avant : couleur et raison données par la station.
