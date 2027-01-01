@@ -98,6 +98,10 @@ static void dossiers(const char *d, const char *path)
     snprintf(lien, sizeof lien, "%s/alias", d);
     snprintf(js, sizeof js, "{\"op\":\"recording_set\",\"pipeline\":\"a\",\"kind\":\"rinex\",\"dir\":\"%s\"}", cible);
     refuser_doublon(path, CONF, js, "même dossier en chemin absolu");
+    C_CHECK(symlink(".", lien) == 0, "alias du dossier parent");
+    refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"kind\":\"rinex\",\"dir\":\"alias/ra2\"}",
+                    "même dossier à créer sous deux noms du parent");
+    C_CHECK(unlink(lien) == 0, "fin du cas du parent");
     C_CHECK(mkdir(cible, 0700) == 0 && symlink(cible, lien) == 0, "alias du dossier en service");
     refuser_doublon(path, CONF, "{\"op\":\"recording_set\",\"pipeline\":\"b\",\"kind\":\"rinex\",\"dir\":\"alias\"}",
                     "même dossier existant par un lien");

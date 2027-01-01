@@ -2747,6 +2747,7 @@ static bool enregistre_dedans(const char *path, const st_config *cur, const st_c
 typedef struct {
     char *chemin;
     struct stat st;
+    size_t suffixe; /* partie à créer sous le premier parent existant */
     bool existe, active;
 } dossier_rinex;
 
@@ -2776,7 +2777,8 @@ static bool collecter_rinex(const st_config *cfg, const char *base, dossier_rine
 static bool meme_rinex(const dossier_rinex *a, const dossier_rinex *b)
 {
     return !strcmp(a->chemin, b->chemin) ||
-           (a->existe && b->existe && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino);
+           (a->existe && b->existe && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino &&
+            !strcmp(a->chemin + a->suffixe, b->chemin + b->suffixe));
 }
 
 struct st_preparation {
@@ -2805,10 +2807,31 @@ void st_preparation_free(st_preparation *p)
     free(p);
 }
 
+/* Deux chemins encore absents peuvent désigner le même futur dossier si leurs
+ * parents sont des alias. Comparer le premier ancêtre existant et le reste. */
+static void identifier_rinex(dossier_rinex *v)
+{
+    char *chemin = v->chemin;
+    size_t n = strlen(chemin);
+    while (n > 1) {
+        char fin = chemin[n];
+        chemin[n] = '\0';
+        v->existe = stat(chemin, &v->st) == 0;
+        chemin[n] = fin;
+        if (v->existe) {
+            v->suffixe = n;
+            return;
+        }
+        if (errno != ENOENT) return;
+        while (n && chemin[--n] != '/') {}
+    }
+    v->existe = stat("/", &v->st) == 0;
+    v->suffixe = 0;
+}
+
 void st_settings_examiner(st_preparation *p)
 {
-    for (size_t i = 0; i < p->n + p->anciens; i++)
-        p->v[i].existe = stat(p->v[i].chemin, &p->v[i].st) == 0;
+    for (size_t i = 0; i < p->n + p->anciens; i++) identifier_rinex(&p->v[i]);
 }
 
 static int doublon_rinex(const st_preparation *p, ge_ds *err)
