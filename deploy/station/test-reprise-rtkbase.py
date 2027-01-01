@@ -222,6 +222,39 @@ class RepriseRtkbase(unittest.TestCase):
         self.assertIn("--replace-rtkbase", p.stderr)
         self.assertEqual(self.photo(), avant)
 
+    def test_mise_a_jour_avec_un_seul_service_rallume(self):
+        """RTKBase reste remplacé quand un seul de ses services est rallumé : la mise à jour passe.
+
+        La refuser enverrait vers --replace-rtkbase, qui refuse aussi : plus aucune issue."""
+        self.reussi(self.reprendre())
+        self.assertGreater(len(SERVICES), 1)
+        for e in ("enabled", "active"):
+            (self.r / f"sd/{SERVICES[-1]}.{e}").write_text("")
+        casters = self.casters()
+        self.assertNotEqual(self.reprendre().returncode, 0)
+        self.reussi(self.lancer())
+        self.assertTrue(self.en_service()[1])
+        self.assertEqual(self.casters(), casters)
+
+    def test_rtkbase_entier_rallume_a_la_main(self):
+        """Tout RTKBase rallumé sans --rollback : refus, et la commande conseillée fonctionne."""
+        self.reussi(self.reprendre())
+        self.rtkbase(SERVICES)
+        avant = self.photo()
+        p = self.lancer()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--replace-rtkbase", p.stderr)
+        self.assertEqual(self.photo(), avant)
+        self.reussi(self.reprendre())
+
+    def test_desinstallation_sans_outil_du_pare_feu(self):
+        """Outil déjà effacé et aucune règle chargée : la désinstallation va à son terme."""
+        self.reussi(self.reprendre())
+        outil, _ = self.pare_feu_station()
+        outil.unlink()
+        self.reussi(self.lancer("--uninstall"))
+        self.assertFalse(list((self.r / "etc/systemd/system").glob("rtkc-pare-feu*")))
+
     def test_retour_coupe_la_protection_station(self):
         self.reussi(self.reprendre())
         outil, regles = self.pare_feu_station()

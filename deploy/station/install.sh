@@ -775,6 +775,17 @@ fi
 if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
 # Avant toute installation ou reprise : l’écoute automatique d’une Station
 # sans chaîne ne doit pas se disputer le port série avec RTKBase.
+# RTKBase entier en service : rendu par --rollback, ou tous ses services relevés rallumés à la main.
+# Un seul service rallumé (sa page web) laisse RTKBase remplacé : la Station se met à jour, et
+# --replace-rtkbase serait refusé lui aussi.
+rtkbase_entier_de_retour() {
+  local s
+  [ ! -e "$(dirname -- "$1")/rendu" ] || return 0
+  [ -s "$1" ] || return 1
+  while IFS= read -r s || [ -n "$s" ]; do
+    [ -z "$s" ] || rtkbase_en_service "$s" || return 1
+  done < "$1"
+}
 station_neuve_controler() {
   local u etc="$ETC" compte="$COMPTE" releve="$STATE"
   for u in $RTKBASE_UNITS; do
@@ -782,7 +793,7 @@ station_neuve_controler() {
     if [ "$SANS_REPRISE" = 0 ] && ancienne_station_presente; then
       etc="$A_ETC"; compte="$A_COMPTE"; releve="$A_STATE_DIR/services.before"
     fi
-    if [ -e "$(dirname -- "$releve")/rendu" ] || { [ -f "$releve" ] && grep -qxF -- "$u" "$releve"; }; then
+    if rtkbase_entier_de_retour "$releve"; then
       die "RTKBase est de nouveau en service ($u). Pour le remplacer : sudo bash $0 --replace-rtkbase"
     fi
     if [ ! -L "$etc" ] && [ -f "$etc/station.toml" ] && runuser -u "$compte" -- sh -eu -c '
@@ -860,7 +871,8 @@ retirer_pare_feu_station() {
   systemctl stop rtkc-pare-feu-config.service rtkc-pare-feu-surveiller.service || return 1
   systemctl disable --now rtkc-pare-feu.service || return 1
   if command -v nft >/dev/null; then
-    [ -x "$outil" ] && "$outil" couper || return 1
+    # Outil absent : rien à couper si la table n'est pas chargée, vérifié juste après.
+    if [ -x "$outil" ]; then "$outil" couper || return 1; fi
     local tables
     tables=$(nft list tables) || return 1
     if grep -Fxq 'table inet rtkc' <<< "$tables"; then return 1; fi
