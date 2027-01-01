@@ -24,9 +24,9 @@ const envoyee = (controle) => fiche({ applique: { id: 'essai-1', final: false, d
 
 const TEXTE = {
   fr: { limite: "PRIDE ne voit pas une erreur de modèle ou de hauteur d'antenne : vérifiez-les avant d'appliquer.",
-    appliquer: 'Appliquer cette position', voisines: /Comparaison avec les bases voisines.*0,6 cm.*1,1 cm.*\(2 bases voisines\)/, comparaison: 'bases voisines,', accord: /d'accord/i },
+    appliquer: 'Appliquer cette position', verifiee: 'Vérifiée par PRIDE', voisines: /Comparaison avec les bases voisines.*0,6 cm.*1,1 cm.*\(2 bases voisines\)/, comparaison: 'bases voisines,', accord: /d'accord/i },
   en: { limite: 'PRIDE cannot detect a wrong antenna model or height: check them before applying.',
-    appliquer: 'Apply this position', voisines: /Comparison with neighbouring bases.*0\.6 cm.*1\.1 cm.*\(2 neighbouring bases\)/, comparaison: 'neighbouring bases,', accord: /agree/i },
+    appliquer: 'Apply this position', verifiee: 'Checked by PRIDE', voisines: /Comparison with neighbouring bases.*0\.6 cm.*1\.1 cm.*\(2 neighbouring bases\)/, comparaison: 'neighbouring bases,', accord: /agree/i },
 };
 
 async function verifier(nav, lg, largeur) {
@@ -57,7 +57,22 @@ async function verifier(nav, lg, largeur) {
   texte = await montrer(fiche({ controle: ABSENT }));
   assert.ok(!texte.includes(t.limite), `${lg} : sans accord, pas de phrase sur PRIDE`);
 
+  // « Vérifiée par PRIDE » : seulement notre « ok » et l'accord, jamais « à confirmer », et toujours avec la limite.
+  texte = await montrer(fiche({}));
+  assert.ok(texte.includes(t.verifiee) && texte.includes(t.limite), `${lg} : vérifiée, avec la limite`);
+  texte = await montrer(fiche({ resultat: { ...resultat, verdict: 'confirm' }, jugement: { fr: 'session courte.', en: 'short session.' } }));
+  assert.ok(!texte.includes(t.verifiee), `${lg} : « à confirmer » n'est jamais « vérifiée »`);
+  assert.match(texte, t.accord, `${lg} : l'accord de PRIDE reste dit`);
+  assert.ok(texte.includes(t.limite), `${lg} : avec sa limite`);
+  for (const x of [fiche({ controle: ABSENT }), fiche({ controle: { etat: 'ecart', plat_m: 0.02, haut_m: 0.06 } }), fiche({ niveau: 3 })]) {
+    voulu = x;
+    await p.goto(base + '/vigie/reglages.html');
+    await p.locator(`[data-lang="${lg}"] main`).getByText(/PRIDE/).first().waitFor();
+    assert.ok(!(await p.locator(`[data-lang="${lg}"] main`).innerText()).includes(t.verifiee), `${lg} : pas de « vérifiée »`);
+  }
+
   texte = await montrer(envoyee(MESURE));
+  assert.ok(!texte.includes(t.verifiee), `${lg} : jamais « vérifiée » sans la limite à côté`);
   const ligne = texte.split('\n').filter((l) => l.includes(t.comparaison));
   assert.ok(!texte.includes(t.limite), `${lg} : position appliquée, plus de « avant d'appliquer »`);
   assert.equal(ligne.length, 1, `${lg} : les écarts mesurés sont affichés une fois`);

@@ -254,7 +254,9 @@ var VigieCalcul = (function () {
     var h = p(t.pret(jourTexte(lg, r.jour)) + " " + (x.final ? t.final : t.provisoire), "color:var(--ink);font-weight:600");
     var desaccord = c && c.etat === "ecart";
     if (c && c.etat === "accord") {
-      h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
+      // « Vérifiée » : notre verdict « ok » et l'accord, seulement là où la limite de PRIDE est dite à côté.
+      var verifiee = d.niveau <= 2 && r.verdict === "ok" && !appliquee(d, x);
+      h += bande("ok", verifiee ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
       // « Avant d'appliquer » : seulement tant que cette position-ci ne l'est pas.
       if (!appliquee(d, x)) h += p(t.prideLimite, "color:var(--warnt);font-size:13px");
     } else if (desaccord) h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
