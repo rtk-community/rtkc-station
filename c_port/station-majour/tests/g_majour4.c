@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle des mises à jour : m_rxjob.rs (file_name_ok, check_order,
  * Job, JobResult, authorize_restart, managed_firmware, puis job_lock/queue_job, read_firmware,
  * ResultDirectory et run_pending sur un vrai dossier). Les dates de run_pending sont prises à

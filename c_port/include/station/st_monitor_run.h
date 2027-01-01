@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Surveillance en marche (lot A, tranche 2) : relevé de la machine et des chaînes toutes les
  * 10 s (`monitor::tick`), état de `GET /api/monitor` (`current`) et historique
  * (`history(minutes, max_points)`). Port de station-core/src/monitor.rs. */

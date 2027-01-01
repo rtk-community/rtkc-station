@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : `Journal::declare` contre un faux hub sur 127.0.0.1 (voir
  * oracle-station-rinex/src/m_declare.rs). Le faux hub C tourne dans la même boucle libevent
  * que le client : il note la requête (méthode, chemin, en-têtes utiles triés, corps) et rend la

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* La base diffuse-t-elle comme avant la mise à jour ? Voir st_diffusion.h. */
 #include "station/st_diffusion.h"
 

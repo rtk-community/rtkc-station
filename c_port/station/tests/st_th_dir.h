@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aides du banc : dossier d'essai vidé, état d'un dossier de configuration après réécriture
  * (station.toml, puis les autres fichiers triés, nom de copie vérifié), comme
  * oracle-station/src/m_reecriture.rs (`etat`). */

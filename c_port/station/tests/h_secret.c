@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : Secret::load, tls_ca, Config::load. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>

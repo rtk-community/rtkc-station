@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Faux récepteur du banc d'installation de la Station C : flux simulé (SimWorld de
  * gnss-engine, porté en C) à l'heure du moment, une époque par seconde, servi sur 127.0.0.1.
  *

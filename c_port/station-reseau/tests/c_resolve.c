@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Résolution des noms hors de la boucle (st_resolve.h). `getaddrinfo` est remplacé ici, pour tout le
  * programme d'essai : les noms « muet* » attendent, comme un serveur de noms qui ne répond pas,
  * jusqu'à ce que l'essai les libère ; « apres-N » a N adresses muettes (127.0.0.2) puis une bonne

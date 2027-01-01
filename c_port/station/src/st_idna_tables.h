@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Tables IDNA (UTS 46) et NFC tirées de idna_adapter 1.2.2 / ICU4X 2.4 par
  * `station-oracle --tables-idna` : ne pas modifier à la main. */
 static const uint32_t IDNA_MAP_RANGES[][3] = {

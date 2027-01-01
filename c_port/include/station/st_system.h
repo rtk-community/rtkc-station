@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/system.rs (lot A, tranche 2, point 6) : journal de la station gardé en
  * mémoire (couche `tracing` `LogLayer`, 2 000 événements, codes masqués), filtres et texte du
  * journal, demande de redémarrage ou d'extinction de la machine, page « Système » (`info`),

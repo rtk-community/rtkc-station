@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* `toml::to_string_pretty(&Config)` (toml 1.2.1, toml_writer 1.2.0) : arbre construit dans
  * l'ordre des champs de serde (le même que `st_config_json`), puis écrit comme le tampon du
  * sérialiseur de documents de toml : chaque table écrit ses valeurs (même celles qui suivent une

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/update.rs (mise à jour de la Station par le hub, contrat 17) : lecture
  * et contrôle du plan (signature Ed25519 du manifeste avec la clé épinglée, SemVer 1.0.28,
  * taille, SHA-256), bascule A/B dans `<base_dir>/bin/`, marqueurs `pending.json` et

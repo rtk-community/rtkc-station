@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/rinex.rs, parties réseau et en arrière-plan (lot A, tranche 2) :
  * envoi rclone d'une période (`push_files`, `push_open_file`, `backup::rclone_with`), rapports
  * d'état de la sortie (`apply_report`, `report`, `report_background`), publication hors de la

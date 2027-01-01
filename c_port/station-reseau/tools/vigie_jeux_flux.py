@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux de comparaison des pages Flux de la Station (tests/vigie/flux*.json) : réponses de l'API de la
 Station qui donnent les valeurs des maquettes flux.html, flux-qualite.html, flux-dispo.html et
 flux-detail.html (docs/maquettes/station-accueil/vigie/, generateur/pages.py flux et subpages.py

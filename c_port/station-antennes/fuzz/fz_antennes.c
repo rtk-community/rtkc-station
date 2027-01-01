@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer de la liste des antennes de l'IGS. FZ_CIBLE choisit l'entrée lue :
  *   0 atx : fichier ANTEX téléchargé (st_atx_lire, st_atx_verifier, st_atx_edition) ; invariants
  *           de la liste (noms triés, distincts, ASCII imprimable, 20 caractères au plus,

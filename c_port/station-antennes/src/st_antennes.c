@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Liste des antennes de l'IGS téléchargée par la Station C (include/station/st_antennes.h). */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_antennes.h"

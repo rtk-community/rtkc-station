@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de `update::run` (update.rs, contrat 17) sur la boucle libevent : suites d'un redémarrage
  * (retour arrière à rapporter, confirmation due), puis lecture du plan toutes les 30 s,
  * téléchargement (reprise par `Range`, cinq réponses au plus), vérification, bascule A/B et

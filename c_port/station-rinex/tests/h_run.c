@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité dans le temps : la tâche de sortie RINEX (rinex.rs `run`) rejouée sur libevent avec la
  * doublure de rclone (voir oracle-station-rinex/src/m_run.rs). */
 #define _POSIX_C_SOURCE 200809L

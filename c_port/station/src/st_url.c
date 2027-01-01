@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Analyse d'URL (url 2.5.8 parser.rs, host.rs), IDNA (idna 1.1.0 uts46.rs, punycode.rs) et
  * NFC (UAX 15) sur les tables tirées d'ICU4X (voir st_url.h). */
 #include "station/st_url.h"

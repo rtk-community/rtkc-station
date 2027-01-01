@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de crates/storage_lease.rs (`ProducerLeases`) : baux d'écriture partagés pris au début de
  * `main` (crates/station/src/lib.rs) quand RTKC_STORAGE_LOCK_DIR et RTKC_STORAGE_DATASETS sont
  * données (anciens noms RTKC_* acceptés, avec un avertissement : docs/renommage-rtkc.md). Dossier privé (0700, à l'utilisateur effectif) ouvert

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle des mises à jour : m_unicore.rs (pkg_product, Version,
  * packet, Report, version/upgrade sur la liaison simulée, load_pkg), dans l'ordre de main.rs :
  * pures, rapport, procedure, charger. Les rapports sont écrits par st_fwu_report_json (forme

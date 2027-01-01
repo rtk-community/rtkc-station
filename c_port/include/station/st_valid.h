@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* `Config::validate` (station-core/src/config.rs) et ses petites dépendances : adresse de socket
  * au sens de Rust (`SocketAddr::from_str`), `backup::check_remote`, `update::public_key_valid`,
  * `{:?}` d'une chaîne (table d'échappement tirée de Rust). */

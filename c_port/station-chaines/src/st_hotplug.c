@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Récepteurs branchés à chaud ou à froid (lot A, tranche 2). Voir st_hotplug.h. */
 #define _XOPEN_SOURCE 700
 #include "station/st_hotplug.h"

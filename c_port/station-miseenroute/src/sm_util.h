@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Outils internes du point 4 et 5 de la tranche 2 (mise en route, maintenance, mises à jour). */
 #ifndef SM_UTIL_H
 #define SM_UTIL_H

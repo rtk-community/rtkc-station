@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : diagnostic de capacité (st_capacity.c) sur une machine 32 bits
  * (armv7, Raspberry Pi 32 bits). Le nombre de cœurs et de récepteurs est un `size_t` (`usize` du
  * Rust) : 32 bits sur armv7. La mémoire, les trames perdues et la latence restent sur 64 bits.

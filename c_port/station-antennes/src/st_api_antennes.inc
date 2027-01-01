@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Routes propres à la Station C : liste des antennes de l'IGS (st_antennes.h), sans équivalent
  * Rust (le Rust répond 404 à ces chemins ; la page passe alors à la saisie libre). Inclus à la fin
  * de st_api.c (mêmes réponses, mêmes contrôles de connexion que les routes portées). */

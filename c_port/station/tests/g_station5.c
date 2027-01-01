@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_toml.rs (documents
  * TOML tirés et altérés, fixtures), m_config.rs (station.toml tirés). */
 #define _POSIX_C_SOURCE 200809L

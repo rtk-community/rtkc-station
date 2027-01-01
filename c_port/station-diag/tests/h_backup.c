@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité de backup.rs (voir oracle-station-diag/src/m_backup.rs). */
 #define _DEFAULT_SOURCE /* memmem, timegm */
 #include "sd_th.h"

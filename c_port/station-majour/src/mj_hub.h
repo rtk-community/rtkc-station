@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lien entre la liaison au hub (station-reseau/src/st_hub_run.c) et les boucles du point 5 :
  * `update::run` (contrat 17) et `receiver_job::run` (contrat 18). Interne au port. */
 #ifndef MJ_HUB_H

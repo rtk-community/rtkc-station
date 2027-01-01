@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Numéro de la Station (MAJEUR.MINEUR.CORRECTIF), un seul pour tout le programme : donné par le
  * Makefile (c_port/station/station.mk) depuis c_port/station/VERSION, ou, pour les preuves de
  * parité, depuis le Cargo.toml de la Station Rust de référence. Jamais écrit en dur ailleurs. */

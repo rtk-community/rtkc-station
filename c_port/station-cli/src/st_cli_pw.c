@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* --reset-password : `reset_password_cli` de crates/station/src/lib.rs, `uiauth::read_masked`
  * et `uiauth::reset_local` (station-core/src/uiauth.rs) ; lot A, tranche 2, point 7. Le
  * mot de passe saisi ou tiré n'est gardé qu'en mémoire effacée (OPENSSL_cleanse).

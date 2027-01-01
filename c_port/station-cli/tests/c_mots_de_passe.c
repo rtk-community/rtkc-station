@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Même API en service avec et sans récepteur. Toutes les adresses sont fournies
  * à st_api_handle, sans connexion ni socket. La configuration sans secret
  * et le mot de passe d'origine hérité d'une ancienne version sont distincts. */

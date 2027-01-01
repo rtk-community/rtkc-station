@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateurs des entrées des oracles de la Station (suite de st_test/sgel.h) : tirages partagés
  * de oracle-station/src/gen.rs (`chaine`, `valeur`, `texte_json`), valeurs JSON par st_json
  * (même écriture que serde_json), `String::from_utf8_lossy`, `Display` d'un f64 de Rust,

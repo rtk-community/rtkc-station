@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_tedit.rs. Les
  * tirages d'une opération ne dépendent pas du document (les arguments sont tirés aussi quand le
  * chemin manque) ; seul le choix des documents lisibles passe par st_te_parse, dont la parité

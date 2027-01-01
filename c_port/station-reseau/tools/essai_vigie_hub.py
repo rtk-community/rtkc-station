@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Fonctions de l'ancienne page (Rust) liées au hub, remises dans la Vigie de la Station C, et petits
 défauts des réglages ; de bout en bout, sur 127.0.0.1 seulement : la vraie Station C (relancée comme
 le fait systemd après chaque réglage enregistré), deux faux récepteurs (station-paquet/banc/

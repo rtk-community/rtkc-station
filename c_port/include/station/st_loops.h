@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Boucles de fond de la Station sur libevent 2.1 (lot A, tranche 2) : port des tâches tokio
  * `sigqual::run` (qualité du signal, tic de 5 s), `fluxhist::run` (relevé des flux toutes les
  * 10 s, 24 h gardées ; vues `history` et `report`) et `etats::run` (liaison au hub inscrite dans

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/hub.rs et hub/telemetry.rs (lot A, tranche 2), liaison en marche sur
  * la boucle libevent : client de l'API des stations v1 (`Client::call`, jeton Bearer, AC du hub
  * seule en HTTPS, réponses JSON bornées à 4 Mio), boucle `run` (une requête toutes les 2,1 s au

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Réglages gardés dans un fichier (st_restauration.h), sans réseau : aller-retour, fichier sans secret,
  * refus, chemins, secrets repris du boîtier, champs vides, coupures après chaque écriture, ports, RTKBase,
  * taille. Le reste (sessions, redémarrage, envois, journal) est dans banc/restauration.py.

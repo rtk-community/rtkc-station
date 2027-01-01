@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/mode.rs : chargement de `station.toml` au démarrage sans le réécrire
  * (lecture extérieure bornée), mode effectif (simple/pro) et mémoire de l'édition d'origine
  * (`mode-transition/legacy-edition`, secret créé une fois). */

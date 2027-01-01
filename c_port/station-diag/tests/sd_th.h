@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aides du banc du point 6 de la tranche 2 (pilier, system, backup, agents, diag). */
 #ifndef SD_TH_H
 #define SD_TH_H

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Analyse d'URL comme `url::Url::parse` 2.5.8 (WHATWG, sans base) et IDNA comme
  * `idna::domain_to_ascii_cow(…, AsciiDenyList::URL)` 1.1.0 (UTS 46 non transitionnel,
  * CheckBidi, CheckJoiners, Punycode, NFC) : tables tirées d'idna_adapter 1.2.2 / ICU4X 2.4

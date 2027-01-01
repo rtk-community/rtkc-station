@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Interface web servie par la Station (lot A, tranche 2) : pages et scripts de
  * crates/station-core/src/ui et la charte commune, à l'octet près, et `bibliotheques.json`
  * (crates/station-core/build.rs). Tableau engendré à la compilation par

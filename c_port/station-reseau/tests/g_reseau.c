@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du réseau (oracle-station-reseau), sans Rust (sortie du
  * Rust : c_port/station/gel-oracles/README.md). Refait, octet pour octet, la colonne des entrées
  * de l'oracle, dans le même ordre, avec les mêmes tirages (splitmix64 de tok.rs) : m_monitor.rs,
