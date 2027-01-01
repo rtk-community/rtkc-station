@@ -17,6 +17,12 @@ un conteneur x86_64 (pas sur un Raspberry Pi). Règles : `protocole-seuil.md` et
   sur la capacité de PRIDE à en repérer un.
 - Notre calcul n'a dit « ok » que dans 25 des 102 cas du critère (77 « à confirmer »). Aucun « ok » en 12 h,
   avec un trou de 6 h, ni avec l'antenne déplacée.
+- La borne haute du taux de faux désaccord (13,7 %, 0 sur 25) **dépasse la limite de 10 %** : la mesure est
+  sous la limite, le petit nombre de cas ne permet pas de l'assurer.
+- Le réglage a été joué avec le programme de `d55eed1b`, l'épreuve avec `8b8afcd1`. Une seule différence de
+  code de calcul, dans `pr_calcul.c` : `d55eed1b` acceptait toute table d'antennes que PRIDE annonce d'après
+  le fichier ; `8b8afcd1` exige qu'elle soit du même repère que celle des horloges et pas plus ancienne.
+  Les tables du réglage (IGS20_2447, horloges IGS20_2425 et 2437) passent les deux règles.
 - La vérité (solution quotidienne de CODE) partage orbites et horloges avec les deux calculs.
 - Aucune charge océanique donnée à PRIDE, alors que HERS, MAS1 et REUN sont côtières.
 - Hauteur déclarée fausse : les deux calculs restent d'accord. Autre antenne : désaccord dans 10 cas sur 24
