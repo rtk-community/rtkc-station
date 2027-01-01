@@ -206,7 +206,7 @@ def main():
         s.fermer()
 
     # Refus définitifs : base inconnue, champ refusé, conflit de clé.
-    for code, motif in ((404, "base_unknown"), (422, "invalid_value"), (409, "idempotency_conflict")):
+    for code, motif in ((404, "base_unknown"), (422, "invalid_value"), (409, "idempotency_conflict"), (422, "idempotency_key_reused")):
         s = cas(prog, url, {("POST", ENVOI): [(code, {"code": motif}, {})]})
         s.deposer(corps("monitoring"))
         s.dire("tic")

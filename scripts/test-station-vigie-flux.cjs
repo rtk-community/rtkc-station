@@ -304,8 +304,15 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     if (a.muette) {
       const vides = [['flux.html', 'main section.p.c12 >> nth=0', 'Signal moyen'], ['flux.html', 'main section.p.c7', 'Chiffres du moment'],
         ['flux.html', 'main section.p.c5', 'Messages RTCM observés par récepteur'], ['flux-qualite.html', 'main section.p.c12 >> nth=0', 'Indicateurs de qualité'],
-        ['flux-dispo.html', 'main section.p.c12 >> nth=0', '30 derniers jours'], ['flux-dispo.html', 'main section.p.c12 >> nth=1', 'Coupures'],
+        ['flux-dispo.html', 'main section.p.principale', '30 derniers jours'], ['flux-dispo.html', 'main section.p.liste-coupures', 'Coupures'],
         ['flux-detail.html', 'main > .g >> nth=0 >> section.p >> nth=0', 'Détail par récepteur']];
+      // Après une minute environ, une Station muette note une coupure « en cours » et la carte la montre : son
+      // état « Vide » est celui du début. Les deux moments sont donnés à la page, quel que soit l'âge de la Station.
+      let coupures = [];
+      await pr.route('**/api/flux/coupures?*', async (r) => {
+        const j = await (await r.fetch()).json();
+        await r.fulfill({ json: Object.assign(j, { outages: coupures, total: coupures.length }) });
+      });
       for (const [p, sel, nom] of vides) {
         await ouvrir(p, a.muette);
         eq(await etatBloc(F.locator(sel)), 'Vide', `Station muette, ${p} : « ${nom} » étiquette « Vide »`);
@@ -313,6 +320,12 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
         if (p === 'flux.html' && nom === 'Chiffres du moment') ok(await F.locator(sel).locator('table').count() === 0, 'Station muette : pas de tableau de « 0 » ni de « — » dans les chiffres du moment');
         if (p === 'flux-detail.html') eq(await F.locator('main > .g').first().locator('section.p.c4').count(), 0, 'Station muette : pas de fiche vide par récepteur');
       }
+      coupures = [{ cause: 'reception', chain: 'toit', from_ms: Date.now() - 85000, ongoing: true, s: 85 }];
+      await ouvrir('flux-dispo.html', a.muette);
+      const liste = F.locator('main section.p.liste-coupures');
+      eq(await etatBloc(liste), '', 'Station muette, coupure en cours : « Coupures » n\'est plus « Vide »');
+      ok((await liste.locator('tbody tr').count()) === 1 && norm(await liste.innerText()).includes('(en cours)'), 'Station muette : la coupure en cours est listée');
+      await pr.unroute('**/api/flux/coupures?*');
     }
 
     // ---- Station injoignable

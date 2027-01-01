@@ -1,8 +1,6 @@
-# 24 — Position calculée par la Station (proposition, 31/12/2026)
+# 24 — Position calculée par la Station
 
-> Proposition à porter dans `docs/contrat-api/24-position-calculee.md` **au dépôt du hub**, puis à revenir
-> dans la Station par l'export (la CI d'ici refuse toute page ajoutée à `docs/contrat-api`).
-> Valeurs fictives. Aucun envoi n'est codé tant que ce texte n'est pas accepté.
+> Valeurs fictives. Ce texte fait foi ; la Station le recopie.
 
 ## Objet
 
@@ -61,9 +59,9 @@ Réponse **201** : enveloppe des stations (document 4) plus `{"accepted": true, 
 | 400 | `invalid_json` | |
 | 401 / 403 | codes du document 2, `scope_missing`, `payload_identity`, `https_required` | |
 | 404 | `base_unknown` | base archivée ou effacée |
-| 409 | `idempotency_conflict` | même clé, contenu différent |
 | 413 | `payload_too_large` | |
 | 422 | `payload_fields`, `invalid_value` | champ inconnu, absent ou hors bornes |
+| 422 | `idempotency_key_reused` | même clé, contenu différent (règle commune des écritures, document 6) |
 | 429 | `rate_limited` | plus de 6 envois par jour pour la base ; `retry_after_s` |
 | 503 | `unavailable` | |
 
@@ -79,7 +77,11 @@ Portée `status:read`. Le dernier `applied` de la base. **Aucune coordonnée.**
   "neighbours_used": 2, "horizontal_m": 0.006, "up_m": 0.011, "checked_at_utc": "2026-12-28T09:20:00Z" }
 ```
 
-`check` : `pending`, `agrees`, `disagrees`, `not_checkable`, `reference_mismatch`.
+`check` : `pending`, `measured`, `agrees`, `disagrees`, `not_checkable`, `reference_mismatch`.
+`pending` tant que la mesure n'est pas faite. `measured` : écarts mesurés avec les voisines, sans verdict
+(`horizontal_m`, `up_m`, `neighbours_used`, `checked_at_utc`), réponse tant que les seuils ne sont pas
+éprouvés. La Station traite toute valeur de `check` qu'elle ne connaît pas comme « pas de verdict », sans
+erreur.
 `reason` (avec `not_checkable`) : `no_neighbour`, `neighbour_unverified`, `frame_unsupported`, `too_far`.
 `reference_mismatch` : 10 minutes après l'envoi, la 1005 reçue diffère de plus de 1 cm de la position
 envoyée. Rien reçu : `{"check": null}`.
@@ -89,14 +91,18 @@ envoyée. Rien reçu : `{"check": null}`.
 1. Une voisine dont la position est elle-même douteuse ne juge pas.
 2. Repère ou époque impossibles à convertir : `not_checkable`, jamais un faux désaccord.
 3. `agrees` **ne lève jamais seul** l'attente NEAR : l'opérateur le voit et décide.
-4. `disagrees` ou `series.state=moved_suspected` : « À surveiller » (orange) sur la base. Réutiliser
+4. `disagrees` ou `series.state=moved_suspected` : « À surveiller » (orange) sur la base, seulement si le
+   seuil correspondant est éprouvé (règle 6). Réutiliser
    l'alerte de déplacement existante (`watch:moved`, document 9) avec la source « calcul de la Station »,
    sans doubler une alerte ouverte par le réseau : **une seule alerte pour un même mouvement**, qu'il vienne
    de la Station ou des voisines. Un changement déclaré (`watch:declared`) la remplace. Entre 30 et 100 km,
    le hub ne désigne aucune base (protocole de la surveillance : classe non prouvée).
 5. `verdict=confirm` et ses raisons sont montrés. `pride.status=not_checked` aussi, tel quel.
-6. Les seuils d'accord du hub sont fixés par le protocole (à part de ceux de PRIDE). Avant l'épreuve, le
-   hub montre les écarts sans dire « d'accord ».
+6. Les seuils d'accord du hub sont fixés par le protocole (à part de ceux de PRIDE), dans un fichier de
+   seuils. `agrees` et `disagrees` demandent `eprouve: true` ; l'orange venant de `moved_suspected` demande
+   `mouvement_eprouve: true`. Fichier absent, illisible ou incomplet : rien n'est éprouvé. D'ici là le hub
+   montre les écarts sans dire « d'accord » et n'ouvre aucune alerte. `moved_suspected` ne change jamais
+   l'état d'une base : ni quarantaine, ni retrait de NEAR, ni retour automatique.
 
 ## Côté Station
 
@@ -123,11 +129,12 @@ envoyée. Rien reçu : `{"check": null}`.
 ## Cas d'essai (hub)
 
 1. Envoi `applied` valide → 201 ; rejoué avec la même clé → même réponse, une seule ligne.
-2. Même clé, position différente → 409.
+2. Même clé, position différente → 422 `idempotency_key_reused`.
 3. Champ en trop, `duration_h` de 11, `kind` inconnu, `retained=false` en `applied` → 422.
 4. Jeton sans `reference:declare`, autre montage → 403.
-5. Base simulée avec deux voisines sûres : position juste → `agrees` ; fausse de 10 cm → `disagrees`,
-   alerte orange, aucune référence changée.
+5. Base simulée avec deux voisines sûres et un fichier de seuils éprouvé fourni par l'essai : position
+   juste → `agrees` ; fausse de 10 cm → `disagrees`, alerte orange, aucune référence changée. Sans fichier :
+   `measured`, aucune alerte.
 6. Sans voisine → `not_checkable`, `no_neighbour` ; voisine douteuse → `neighbour_unverified`.
 7. 1005 différente de la position envoyée, 10 min après → `reference_mismatch`.
 8. `monitoring` avec `retained=false` : aucune coordonnée acceptée ni stockée.

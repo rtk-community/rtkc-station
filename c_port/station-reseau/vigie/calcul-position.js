@@ -64,6 +64,8 @@ var VigieCalcul = (function () {
       immobile: function (j) { return "L'antenne n'a pas bougé depuis le " + j + "."; },
       petit: "La Station ne peut pas voir un petit déplacement.",
       jaiVerifie: "J'ai vérifié l'antenne, sa hauteur et l'endroit.",
+      prideLimite: "PRIDE ne voit pas une erreur de modèle ou de hauteur d'antenne : vérifiez-les avant d'appliquer.",
+      voisines: function (p, h, n) { return "Comparaison avec les bases voisines, à titre d'information : " + p + "\u00a0cm d'écart à plat et " + h + "\u00a0cm en hauteur (" + n + (n > 1 ? " bases voisines" : " base voisine") + "). Ce contrôle est encore à l'essai."; },
       veille: "Surveillance de la position",
       veilleDit: "Chaque jour, la Station recalcule la position avec les mesures de la veille.",
       veilleJamais: "Elle ne change jamais la position.",
@@ -155,6 +157,8 @@ var VigieCalcul = (function () {
       immobile: function (j) { return "The antenna has not moved since " + j + "."; },
       petit: "The Station cannot see a small movement.",
       jaiVerifie: "I have checked the antenna, its height and the location.",
+      prideLimite: "PRIDE cannot detect a wrong antenna model or height: check them before applying.",
+      voisines: function (p, h, n) { return "Comparison with neighbouring bases, for information: " + p + "\u00a0cm apart horizontally and " + h + "\u00a0cm in height (" + n + (n > 1 ? " neighbouring bases" : " neighbouring base") + "). This check is still on trial."; },
       veille: "Position monitoring",
       veilleDit: "Every day, the Station computes the position again from the previous day's measurements.",
       veilleJamais: "It never changes the position.",
@@ -248,6 +252,7 @@ var VigieCalcul = (function () {
     var h = p(t.pret(jourTexte(lg, r.jour)) + " " + (x.final ? t.final : t.provisoire), "color:var(--ink);font-weight:600");
     var desaccord = c && c.etat === "ecart";
     if (c && c.etat === "accord") h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
+    if (c && c.etat === "accord") h += p(t.prideLimite, "color:var(--warnt);font-size:13px");
     else if (desaccord) h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
     else if (d.etape !== "controle") h += bande("mut", t.nonVerif, x.raison ? (lg === "fr" ? "Raison : " : "Reason: ") + (t.raisonsPride[x.raison] || t.raisonAutre) : "");
     if (r.verdict === "confirm" && texteBi(d.jugement, lg)) h += bande("warn", lg === "fr" ? "À vérifier" : "To check", t.confirmer(sansPoint(texteBi(d.jugement, lg))));
@@ -260,12 +265,21 @@ var VigieCalcul = (function () {
     return h;
   }
 
+  // Écarts mesurés par le hub, sans verdict (contrat 24, « measured »), pour la position envoyée. Toute autre
+  // valeur, connue ou non, n'affiche rien ici.
+  function voisines(lg, t, d) {
+    var v = d.envoi && d.envoi.controle, a = d.envoi && d.envoi.applique;
+    if (!v || v.check !== "measured" || !a || v.computation_id !== a.id || a.id !== d.applique.id) return "";
+    if (typeof v.horizontal_m !== "number" || typeof v.up_m !== "number" || !(v.neighbours_used >= 1)) return "";
+    return p(t.voisines(VR.num(v.horizontal_m * 100, lg, 1), VR.num(Math.abs(v.up_m) * 100, lg, 1), v.neighbours_used), "color:var(--ink2)");
+  }
+
   // Appliquer : seulement si la Station le permet, et jamais en désaccord.
   function application(lg, t, d) {
     var x = choisi(d), h = "";
     if (d.niveau > 2 || !d.gere || d.etape !== "pret" || !x.r || (x.c && x.c.etat === "ecart")) return "";
     if (d.applique && d.applique.id === d.id && d.applique.final === x.final) {
-      return '<div style="margin-top:12px">' + p(t.appliquee(quand(lg, d.applique.date_ms)), "color:var(--okt)") +
+      return '<div style="margin-top:12px">' + p(t.appliquee(quand(lg, d.applique.date_ms)), "color:var(--okt)") + voisines(lg, t, d) +
         (d.applique.avant ? bouton(t.remettre, "sec", "remettre") : "") + "</div>";
     }
     var confirmer = x.r.verdict === "confirm" || aConfirmer;
