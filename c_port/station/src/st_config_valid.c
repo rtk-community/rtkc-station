@@ -766,7 +766,9 @@ st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
             if (o->kind == ST_OUT_NTRIP && o->antenna == ST_ANT_NULL) {
                 bool declared = p->has_station && (p->station.has_ecef || p->station.has_llh);
                 bool pco = p->has_station && p->station.has_pco;
-                if (declared && !pco) {
+                /* Choix habituel de Centipède : sans centre de phase, la position déclarée part telle
+                 * quelle (st_shaper_apply) et la page le dit. Le comportement hérité refusait. */
+                if (declared && !pco && st_mode_herite()) {
                     ge_ds l = {0};
                     st_output_label(&l, o);
                     st_ds_printf(err,

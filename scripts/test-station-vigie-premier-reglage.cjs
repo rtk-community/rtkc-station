@@ -122,6 +122,11 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
       assert.equal(await sortie("host").inputValue(), "127.0.0.1");
       assert.equal(await sortie("password").inputValue(), "essai");
       await sortie("mountpoint").fill("ESSAI");
+      await sortie("password").fill("");
+      await $("[data-ra=sortie]").click();
+      await annonce(fr ? /mot de passe de la source/ : /source password/);
+      await sortie("password").fill("essai");
+      assert.equal(ecritures.filter(c => c.host && c.mountpoint).length, 0, "rien n’est envoyé sans mot de passe");
       await appliquer($("[data-ra=sortie]"));
       await annonce(fr ? /Enregistré/ : /Saved/);
       const attente = $("[data-redemarrage]");
@@ -295,6 +300,22 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
     for (const [k,v] of Object.entries({ lat: "41", lon: "1", h: "150" })) await pos(k).fill(v);
     await $("[data-ra=position]").click();
     assert(!Object.hasOwn(await appliquer(dlg.locator("[data-oui]")), "station_id"));
+
+    // ADVNULLANTENNA avec une position déclarée : accepté, la page dit ce qui part sans centre de phase L1.
+    const station = q.station, note = $("[data-note-nulle]"), deja = ecritures.length;
+    for (const pco of [null, [0, 0, 90]]) {
+      q.station = { ...station, has_position: true, pco_l1_neu_mm: pco };
+      await ouvrir("reglages.html#ajouter");
+      for (const [k, v] of Object.entries({ host: "127.0.0.1", mountpoint: "ESSAI", password: "essai" })) await sortie(k).fill(v);
+      await montrer(sortie("antenna"));
+      if (!pco) assert(await note.isHidden(), "antenne déclarée : pas de note");
+      await sortie("antenna").selectOption("null");
+      if (pco) assert.equal(await note.count(), 0, "centre de phase connu : pas de note");
+      else assert.match(await note.innerText(), fr ? /Choix habituel de Centipède/ : /Usual choice for Centipède/);
+      assert.equal((await appliquer($("[data-ra=sortie]"))).antenna, "null");
+    }
+    q.station = station;
+    ecritures.length = deja;
 
     const base = api["/api/position"].pipelines[0], flux = api["/api/status"].pipelines[0];
     const avertissement = $('[data-form="sortie"] [data-position-caster]');

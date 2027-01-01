@@ -82,6 +82,8 @@
       sansBase: "La position de la base manque. Les rovers ne peuvent pas utiliser les corrections.",
       reglerPosition: "Régler la position",
       portInvalide: "Le port du caster doit être compris entre 1 et 65535.",
+      mdpManque: "Il manque le mot de passe de la source. Il est donné par le caster que vous ajoutez. Ce n’est pas celui de votre connexion à la Station.",
+      noteNulle: "Choix habituel de Centipède : la position déclarée part telle quelle. C’est juste si elle vient d’un calcul fait avec ADVNULLANTENNA. Sinon, renseignez le centre de phase L1 de l’antenne, pour éviter plusieurs centimètres d’erreur en hauteur.",
       raisonsCaster: { auth_refused: "Identifiants refusés.", not_found: "Point de montage introuvable.", conflict: "Point de montage déjà occupé.",
         timeout: "Le caster n'a pas répondu à temps.", network: "Le caster est injoignable.", caster_busy: "Un essai est déjà en cours." },
       hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
@@ -173,6 +175,8 @@
       sansBase: "The base position is missing. Rovers cannot use the corrections.",
       reglerPosition: "Set the position",
       portInvalide: "The caster port must be between 1 and 65535.",
+      mdpManque: "The source password is missing. It is given by the caster you are adding. It is not the one you use to sign in to the Station.",
+      noteNulle: "Usual choice for Centipède: the declared position is sent as it is. This is right if it comes from a computation made with ADVNULLANTENNA. Otherwise, enter the L1 phase centre of the antenna, to avoid an error of several centimetres in height.",
       raisonsCaster: { auth_refused: "Credentials refused.", not_found: "Mountpoint not found.", conflict: "Mountpoint already in use.",
         timeout: "The caster did not reply in time.", network: "The caster could not be reached.", caster_busy: "A test is already running." },
       kCaster: "NTRIP caster (Centipède, hub, other)", kLocal: "local NTRIP caster (on-site rovers)", kTcp: "TCP server (raw RTCM)", kSerie: "serial port (radio, cable)",
@@ -535,15 +539,20 @@
     if (kind === "ntrip") {
       boutons = VR.btn(t.essayer, "", "sec", ' data-ra="essayer-caster"' + (essaiCaster ? ' disabled' : '')) + boutons;
     }
-    var complement = "";
+    var complement = "", st = q.station || {}, noteNulle = "";
+    // ADVNULLANTENNA sans centre de phase L1 : accepté, avec ce qui part vraiment.
+    if (kind === "ntrip" && st.has_position && !st.pco_l1_neu_mm) {
+      noteNulle = '<p data-note-nulle' + (x.antenna === "null" ? "" : " hidden") +
+        ' style="margin:14px 0 0;font-size:13px;line-height:1.55;color:var(--ink2)">' + esc(t.noteNulle) + "</p>";
+    }
     if (!o) boutons += VR.btn(t.fermer, "", "sec", ' data-ra="fermer-sortie"');
     if (kind === "ntrip") {
       if (o) {
         champs += options;
-        complement = messages(t, x);
+        complement = noteNulle + messages(t, x);
       } else {
         complement = '<details class="types" data-options><summary>Options</summary><div class="fg fg2">' +
-          options + "</div>" + messages(t, x, true) + "</details>";
+          options + "</div>" + noteNulle + messages(t, x, true) + "</details>";
       }
     }
     if (o) {
@@ -1051,6 +1060,10 @@
       }
       main.querySelector(selecteur).focus();
     });
+    main.querySelectorAll('[data-form="sortie"] [data-f="antenna"]').forEach(function (el) {
+      var note = el.closest("section").querySelector("[data-note-nulle]");
+      if (note) { el.addEventListener("change", function () { note.hidden = el.value !== "null"; }); }
+    });
     on("essayer-caster", async function (b) {
       if (essaiCaster || envoi) return;
       var op = VR.pour(o, "essai-caster"), f = VR.lire(b.closest("section"));
@@ -1111,6 +1124,11 @@
       var soumise = saisieSortie, edition = ouvert, retour = VR.pour(o, "sortie");
       if (sortieInchangee(ancien, ch)) {
         VR.annoncer(retour, t.rienAChanger, "ok");
+        return;
+      }
+      // Adresse et point de montage d'abord : leur refus vient de la Station.
+      if (kind === "ntrip" && ch.host && ch.mountpoint && idx === null && !ch.password) {
+        VR.annoncer(retour, t.mdpManque, "err");
         return;
       }
       sauver([ch], function () {

@@ -2870,8 +2870,8 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
     }
     if (v != ST_VALID_OK) {
         ge_ds_cat(err, "configuration modifiée refusée");
-        /* Interrupteur du mode (programme unique) : la raison, pour la page. */
-        if (c && c->op == ST_CH_MODE_SET && ve.s) {
+        /* La raison, pour la page (comportement hérité : seulement pour l'interrupteur du mode). */
+        if (ve.s && (!st_mode_herite() || (c && c->op == ST_CH_MODE_SET))) {
             ge_ds_cat(err, " : ");
             ge_ds_cat(err, ve.s);
         }
