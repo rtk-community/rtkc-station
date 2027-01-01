@@ -3,6 +3,8 @@
 
 ## À venir
 
+- **Accueil.** Un guide explique comment utiliser un récepteur qui fournit déjà du RTCM 3 lorsque son réglage automatique est indisponible.
+
 - **Diffusion et enregistrement RTCM.** Les sorties TCP et fichier conservent les références reçues juste avant la première observation de la même base et de la même connexion, même sans sortie NTRIP.
 
 ## 1.0.0-rc.3 — 2 janvier 2027

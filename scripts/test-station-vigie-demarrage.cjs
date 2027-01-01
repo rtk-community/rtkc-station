@@ -549,6 +549,29 @@ async function verifier(nav, lg, largeur) {
     assert.deepEqual(chemins(), [ajoutRx, ouverture, configurer, ajoutRx, ouverture, configurer]);
     await relire();
     assert.equal(s.ecritures.length, 6, "aucune reprise automatique après une erreur");
+    const guide = panneau.locator("details[data-guide-rtcm]");
+    assert.equal(await guide.count(), 1, "guide RTCM 3 proposé pour un modèle inconnu");
+    const titreGuide = guide.locator("summary");
+    assert.equal(await titreGuide.innerText(), fr ? "Autre récepteur en RTCM 3" : "Other RTCM 3 receiver");
+    await titreGuide.focus();
+    await p.keyboard.press("Enter");
+    await guide.locator("ol").waitFor();
+    assert.match(await messageRx.innerText(), /RTCM 3/);
+    await relire();
+    const aide = await guide.locator("ol").innerText();
+    for (const mot of ["1005", "1006", "1074", "1077", "115200", "1033", "position",
+      fr ? "Liaisons" : "Links"]) assert.ok(aide.includes(mot), mot);
+    assert.ok(await guide.locator("ol").isVisible(), "le relevé conserve le guide ouvert");
+    assert.ok(await guide.evaluate(el => el.querySelector("ol").getBoundingClientRect().top -
+      el.querySelector("summary").getBoundingClientRect().bottom >= 6), "le contour de focus laisse la liste lisible");
+    assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      el.getBoundingClientRect().right <= innerWidth), "le guide tient à l’écran");
+    if (process.env.CAPTURES_GUIDE_RTCM) {
+      await panneau.screenshot({path: path.join(process.env.CAPTURES_GUIDE_RTCM, lg + "-" + largeur + ".png")});
+    }
+    await titreGuide.click();
+    await guide.locator("ol").waitFor({state: "hidden"});
+    assert.equal(s.ecritures.length, 6, "ouvrir et refermer le guide ne modifie aucun réglage");
     await panneau.locator('a[href="systeme-entretien.html?recepteur=base#mopen"]').click();
     await p.waitForURL("**/systeme-entretien.html?recepteur=base#mopen");
     await principal.locator("#mopen").waitFor();
