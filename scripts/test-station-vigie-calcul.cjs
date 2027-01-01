@@ -43,7 +43,7 @@ async function verifier(nav, lg, largeur) {
   const montrer = async (x) => {
     voulu = x;
     await p.goto(base + '/vigie/reglages.html');
-    const titre = p.locator(`[data-lang="${lg}"] main`).getByText(x.applique ? /Position appliquée le|Position applied on/ : t.appliquer).first();
+    const titre = p.locator(`[data-lang="${lg}"] main`).getByText(x.applique && x.applique.id === x.id ? /Position appliquée le|Position applied on/ : t.appliquer).first();
     await titre.waitFor();
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'aucun débordement');
     return (await p.locator(`[data-lang="${lg}"] main`).innerText()).replace(/[\u00a0\u202f]/g, ' ');
@@ -52,11 +52,14 @@ async function verifier(nav, lg, largeur) {
   let texte = await montrer(fiche({}));
   assert.ok(texte.includes(t.limite), `${lg} : la limite de PRIDE à côté de son accord`);
   assert.ok(texte.indexOf(t.limite) < texte.indexOf(t.appliquer), `${lg} : dite avant « ${t.appliquer} »`);
+  texte = await montrer(fiche({ applique: { id: 'essai-0', final: false, date_ms: 1798600000000, avant: true } }));
+  assert.ok(texte.includes(t.limite), `${lg} : un calcul précédent appliqué ne retire pas la phrase du nouveau`);
   texte = await montrer(fiche({ controle: ABSENT }));
   assert.ok(!texte.includes(t.limite), `${lg} : sans accord, pas de phrase sur PRIDE`);
 
   texte = await montrer(envoyee(MESURE));
   const ligne = texte.split('\n').filter((l) => l.includes(t.comparaison));
+  assert.ok(!texte.includes(t.limite), `${lg} : position appliquée, plus de « avant d'appliquer »`);
   assert.equal(ligne.length, 1, `${lg} : les écarts mesurés sont affichés une fois`);
   assert.match(ligne[0], t.voisines);
   assert.doesNotMatch(ligne[0], t.accord, `${lg} : aucun verdict`);

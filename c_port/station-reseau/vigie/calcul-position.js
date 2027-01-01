@@ -246,14 +246,18 @@ var VigieCalcul = (function () {
       (r.systems ? VR.kv(t.satellites, r.systems) : "");
   }
 
+  function appliquee(d, x) { return !!d.applique && d.applique.id === d.id && d.applique.final === x.final; }
+
   function resultat(lg, t, d) {
     var x = choisi(d), r = x.r, c = x.c;
     if (!r) return "";
     var h = p(t.pret(jourTexte(lg, r.jour)) + " " + (x.final ? t.final : t.provisoire), "color:var(--ink);font-weight:600");
     var desaccord = c && c.etat === "ecart";
-    if (c && c.etat === "accord") h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
-    if (c && c.etat === "accord") h += p(t.prideLimite, "color:var(--warnt);font-size:13px");
-    else if (desaccord) h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
+    if (c && c.etat === "accord") {
+      h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
+      // « Avant d'appliquer » : seulement tant que cette position-ci ne l'est pas.
+      if (!appliquee(d, x)) h += p(t.prideLimite, "color:var(--warnt);font-size:13px");
+    } else if (desaccord) h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
     else if (d.etape !== "controle") h += bande("mut", t.nonVerif, x.raison ? (lg === "fr" ? "Raison : " : "Reason: ") + (t.raisonsPride[x.raison] || t.raisonAutre) : "");
     if (r.verdict === "confirm" && texteBi(d.jugement, lg)) h += bande("warn", lg === "fr" ? "À vérifier" : "To check", t.confirmer(sansPoint(texteBi(d.jugement, lg))));
     // En désaccord, les coordonnées sont repliées : personne ne doit les recopier sans le vouloir.
@@ -278,7 +282,7 @@ var VigieCalcul = (function () {
   function application(lg, t, d) {
     var x = choisi(d), h = "";
     if (d.niveau > 2 || !d.gere || d.etape !== "pret" || !x.r || (x.c && x.c.etat === "ecart")) return "";
-    if (d.applique && d.applique.id === d.id && d.applique.final === x.final) {
+    if (appliquee(d, x)) {
       return '<div style="margin-top:12px">' + p(t.appliquee(quand(lg, d.applique.date_ms)), "color:var(--okt)") + voisines(lg, t, d) +
         (d.applique.avant ? bouton(t.remettre, "sec", "remettre") : "") + "</div>";
     }

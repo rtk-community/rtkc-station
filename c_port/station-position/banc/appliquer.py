@@ -4,7 +4,7 @@
 """Appliquer une position calculée, puis remettre l'ancienne : vraie Station sur 127.0.0.1, état fabriqué.
 
 La Station « ferme » est celle qu'on publie (résultat à lire seulement) ; la Station « ouverte » est construite
-avec ST_LEVE_NIVEAU=2, comme après une épreuve réussie.
+avec ST_LEVE_NIVEAU=2 et ST_PRIDE_EPROUVE=1, comme après une épreuve réussie.
 
 Usage : python3 -I station-position/banc/appliquer.py <rtkc-station fermée> <rtkc-station ouverte>"""
 import gzip
@@ -313,8 +313,7 @@ def main():
         if len(chemins) == 3:
             d = Hub.recus[2][2]
             verifie(d["kind"] == "applied" and d["mountpoint"] == "ESSAI01" and d["ecef_m"] == XYZ and d["duration_h"] == 24
-                    and d["pride"]["status"] == "not_checked" and d["pride"]["reason"] == "threshold_unproven"
-                    and d["ref_frame"] == "ETRF2000" and d["products"] == "rapid"
+                    and d["pride"]["status"] == "agreed" and d["ref_frame"] == "ETRF2000" and d["products"] == "rapid"
                     and d["antenna"] == {"igs_type": ANTENNE, "radome": "NONE", "arp_height_m": 2.043}, f"corps envoyé : {d}")
         code, j = s.http("GET", "/api/position/calcul")
         verifie((j.get("envoi") or {}).get("applique", {}).get("etat") == "envoye", f"état de l'envoi : {j.get('envoi')}")

@@ -32,11 +32,11 @@ allumé (`sp_second.c` prépare ses fichiers, `station-pride` le lance). L'état
 | `POST /api/position/calcul/remettre` | `{"id"}` : l'ancienne position |
 
 La carte est dans Réglages (`vigie/calcul-position.js`). **Dans la version publiée, rien ne s'applique**
-(`ST_LEVE_NIVEAU` 3 : ni bouton ni route) tant que l'épreuve n'est pas réussie.
+(`ST_LEVE_NIVEAU` 3 : ni bouton ni route) tant que l'épreuve n'est pas réussie. `ST_PRIDE_EPROUVE`
+(0) va avec lui : les deux basculent ensemble après l'épreuve du seuil, sinon rien ne se construit.
 Le calcul demande `STATION_OOM=continue` (unité systemd) ; sans elle la page le dit.
 
-Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve, installation de
-PRIDE depuis la page, envoi au hub.
+Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve.
 
 ## Surveillance (`src/sp_veille.c`)
 

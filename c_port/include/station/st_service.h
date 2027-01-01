@@ -27,6 +27,10 @@ struct event_base;
 #ifndef ST_PRIDE_EPROUVE
 #define ST_PRIDE_EPROUVE 0
 #endif
+/* Les deux vont ensemble : le niveau 2 écrit « Vérifiée par PRIDE », ce que seul un seuil éprouvé permet ; et un
+ * seuil éprouvé dit « d'accord » au hub, ce que la page doit dire aussi. */
+static_assert((ST_LEVE_NIVEAU <= 2) == (ST_PRIDE_EPROUVE != 0),
+              "deux interrupteurs à basculer ensemble : ST_LEVE_NIVEAU et ST_PRIDE_EPROUVE");
 
 /* Ce que la Station dit de sa diffusion, maintenant. */
 typedef struct {
