@@ -77,6 +77,8 @@ bool st_upd_self_sha256(char out[65]);
 /* `VersionDirectory::versions(base)` : descripteur de `<base>/bin` (créé au besoin, ancêtres
  * ouverts sans suivre de lien), ou -errno. */
 int st_upd_versions(const char *base);
+/* Raison publique de la suspension des mises à jour, ou nullptr. */
+const char *st_upd_suspension(void);
 /* `uuid::Uuid::new_v4()` en texte. */
 void st_upd_uuid4(char out[37]);
 
