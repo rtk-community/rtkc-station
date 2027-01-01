@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/capacity.rs : la machine suffit-elle ? `evaluate`, `meminfo`, la
  * partie pure de `current` (récepteurs actifs, latence, pertes lus dans l'état) et le JSON du
  * verdict (serde). La lecture de /proc (`machine`) est portée ; le cache de `cached` (10 s) aussi. */

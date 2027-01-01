@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/hub.rs et hub/telemetry.rs (lot A, tranche 2), partie pure : chemin
  * d'une ressource du hub (`Client::resource_url`), expurgation du journal des échanges
  * (`redact_exchange`, `exchange_body`, `exchange_metadata`), recul après erreur (`retry_delay`,

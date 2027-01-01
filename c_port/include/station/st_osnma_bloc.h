@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Blocage OSNMA en option (propre au C, sans équivalent Rust ; désactivé par défaut).
  *
  * RÈGLE ABSOLUE : aucune commande n'est jamais envoyée au récepteur. Le blocage n'agit que sur la

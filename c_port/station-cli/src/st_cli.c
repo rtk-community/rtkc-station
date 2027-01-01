@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Exécutable de la Station : `main` de crates/station/src/lib.rs (analyse des arguments, ordre
  * des commandes, commandes hors service) ; lot A, tranche 2, point 7.
  *

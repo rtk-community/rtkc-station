@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Agent SNMP en marche (lot A, tranche 2) : port de `snmp::run` / `serve` sur libevent (UDP).
  * Communauté lue dans son secret et comparée en temps constant ; requête à la mauvaise
  * communauté ou d'une autre version ignorée ; requêtes bornées par seconde ; objets tirés de

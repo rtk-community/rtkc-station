@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag/network.rs : interfaces, routes par défaut, serveurs de noms,
  * essais vers les casters (résolution puis ouverture TCP, rien n'est envoyé), horloge, lignes du
  * domaine Réseau. */

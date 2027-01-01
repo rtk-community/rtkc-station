@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Connexions de la page web : voir include/station/st_cnx.h. Propre au C.
  *
  * libevent 2.1 n'appelle le programme qu'une fois le corps lu. Les en-têtes sont donc recopiés au

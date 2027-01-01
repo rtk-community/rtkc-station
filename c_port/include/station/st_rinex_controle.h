@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôle d'un fichier RINEX d'observations enregistré par la Station : celui du moteur
  * (ge_check_obs, port du Rust), complété par ce qu'il ne voit pas (propre au C, écart voulu,
  * déclaré dans station/ecarts_c.json) :

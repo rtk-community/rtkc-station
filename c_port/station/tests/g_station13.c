@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_url.rs (partie
  * corpus ; les tables IDNA sont déjà figées dans le C). Tirages seuls. */
 #define _POSIX_C_SOURCE 200809L

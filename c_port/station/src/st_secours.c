@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Démarrage quand station.toml est refusé (voir st_secours.h). */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_secours.h"

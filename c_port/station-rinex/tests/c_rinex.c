@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C de la tranche 2 (rinex en réseau) : exécution de rclone (délai,
  * sorties trop longues, binaire absent, stderr vide ou hors UTF-8), envoi sans fichier, texte
  * « lossy », dates chrono, tic rapide de la tâche (réécriture de la période en cours), durées

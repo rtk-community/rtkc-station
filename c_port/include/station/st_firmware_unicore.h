@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/firmware_unicore.rs (lot H, mise à jour du firmware d'un récepteur
  * Unicore UM980/UM982 par son chargeur série : `RESET`, « T@ » répété jusqu'au menu, « 2 », paquets
  * XMODEM-1K à somme « − 1 », EOT, « 6 », relecture `VERSIONA`) : en-tête du paquet

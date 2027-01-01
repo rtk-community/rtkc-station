@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : provenance d'une Station pour le programme unique (st_provenance.h). */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>

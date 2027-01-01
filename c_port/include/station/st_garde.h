@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/garde.rs, partie pure : `Host` attendu, `Origin` des écritures,
  * verrouillage progressif par adresse, lien « mot de passe oublié » (empreinte SHA-256 par
  * OpenSSL). La couche axum (`layer`) et l'alerte de `note` (notify) sont à la tranche 2 ; `note`

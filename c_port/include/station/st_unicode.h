@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Propriétés Unicode de Rust utiles au port de station-core : `char::to_uppercase`,
  * `to_lowercase`, `is_alphabetic`, `is_numeric`, `is_alphanumeric`, et `str::to_uppercase` /
  * `to_lowercase` (sans le sigma final de `to_lowercase`). Tables tirées de la bibliothèque

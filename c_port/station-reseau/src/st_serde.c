@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Extracteur `Json<T>` d'axum 0.8 (serde_json 1.0.154, serde_path_to_error), structures
  * plates. Voir st_serde.h. Chaque fonction reprend la fonction de serde_json de même nom
  * (de.rs, read.rs : SliceRead) : mêmes octets consommés, mêmes erreurs, mêmes positions. */

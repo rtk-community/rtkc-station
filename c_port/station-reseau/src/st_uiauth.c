@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/uiauth.rs et actionsession.rs (lot A, tranche 2). Voir st_uiauth.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_uiauth.h"

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_rinex.rs. Les flux
  * RTCM viennent du monde simulé du moteur C (SimWorld, éphémérides Kepler, MSM7), comme dans
  * g_station3.c. Les tirages ne dépendent d'aucun fichier : rien n'est écrit sur le disque ; le

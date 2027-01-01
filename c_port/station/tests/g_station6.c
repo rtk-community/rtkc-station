@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_valid.rs,
  * m_correction.rs, m_keyrot.rs. Les chaînes de rotation de clés sont signées Ed25519 par
  * OpenSSL à partir des mêmes graines que l'oracle (ring, `from_seed_unchecked([n; 32])`) : les

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité de l'envoi d'un profil (`apply::apply`, voir oracle-station-cli/src/m_rx.rs) : le
  * récepteur scripté de l'oracle (tokio::io::duplex) est rejoué par une liaison en mémoire. Après
  * l'écriture de la commande k, sa réponse rejoint le flux à lire (ou la liaison se ferme) ;

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer du point 5 de la tranche 2 (mises à jour). FZ_CIBLE choisit l'entrée lue :
  *   0 mj_announce : réponse du hub à `GET /api/v1/station/update` (annonce, manifeste, signature,
  *                   versions SemVer, dates de la fenêtre), contrôlée comme par `update::run`, puis

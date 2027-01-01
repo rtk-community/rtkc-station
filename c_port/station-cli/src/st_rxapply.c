@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Envoi d'un profil au récepteur : port de station-core/src/apply.rs (`Command`, `with_login`,
  * `commands`, `expected_types`, `expected_for`, `find_reply`, `apply`, `holders`) ; lot A,
  * tranche 2, point 7. La liaison (série ou TCP) est donnée par l'appelant (st_rxlink) : lecture

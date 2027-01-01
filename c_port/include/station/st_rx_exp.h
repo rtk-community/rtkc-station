@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Récepteurs expérimentaux (propre au C, absent du Rust ; REGLES.md § 7) : Quectel LG290P,
  * Septentrio mosaic-G5 P3H et P6. Reconnaissance seulement, à partir de ce que la Station lit déjà :
  * le nom du port série (/dev/serial/by-id) et le type de récepteur annoncé dans le message RTCM 1033.

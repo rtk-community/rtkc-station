@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Rovers servis par le caster local de la Station (propre au C, page Vigie « État › Liaisons »,
  * bloc « Rovers connectés »). Un rover NTRIP envoie sa position (phrase NMEA GGA) au caster après
  * la réponse 200 ; le caster local ne s'en servait pas (lue puis jetée). Ici :

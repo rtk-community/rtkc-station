@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrat 20. Une démarche par Station, indépendante de la connexion du navigateur.
  * Les rappels et le minuteur tournent sur la même boucle libevent. */
 /* Corps `PairingAction` / `PairingStart` : champs connus seulement (`deny_unknown_fields`). */

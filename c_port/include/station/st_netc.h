@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Clients réseau des alertes (lot A, tranche 2), sur libevent 2.1 et OpenSSL :
  *   - POST HTTP/1.1 comme reqwest 0.12.28 (hyper 1, rustls) le fait pour `notify::send` :
  *     mêmes octets de requête (ligne, en-têtes et leur ordre, corps), délai de connexion 10 s,

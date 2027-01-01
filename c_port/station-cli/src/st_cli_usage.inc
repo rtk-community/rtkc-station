@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aide d'origine de crates/station/src/lib.rs, sauf la ligne de --add-receiver.
  * Le nom du programme est inséré à l'écriture. */
 static const char *const USAGE_LINES[] = {

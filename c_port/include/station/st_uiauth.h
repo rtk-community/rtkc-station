@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/uiauth.rs (mot de passe de la station, PBKDF2-HMAC-SHA256 par
  * OpenSSL) et de station-core/src/actionsession.rs (sessions de connexion gardées dans
  * secrets/sessions.json, cookie) ; base64 0.22 (STANDARD canonique, URL_SAFE_NO_PAD) au

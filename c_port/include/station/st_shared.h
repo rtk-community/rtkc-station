@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* État partagé de la Station (lot A, tranche 2) : port de `start` / `start_pipeline` (état
  * initial des chaînes et des liaisons au hub, chaînes suspendues), de `Shared::snapshot`
  * (station-core/src/state.rs : voyant, contrôle croisé, liaisons, corrections et conseils

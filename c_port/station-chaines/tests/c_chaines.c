@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C du moteur des chaînes : plafonds d'`AuthAttempts` (10 essais par
  * adresse et par minute, 1 024 adresses), champs NTRIP refusés, `Selector` sans récepteur. */
 #define _POSIX_C_SOURCE 200809L

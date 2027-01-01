@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Données de la maquette Vigie, propres à la Station C (sans équivalent Rust, « on construit tout »,
  * en C23 seulement).
  *

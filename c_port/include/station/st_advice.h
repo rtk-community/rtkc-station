@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/advice.rs : réglages proposés par le hub (`Patch` : `drop_types`,
  * `glonass_biases`), lus d'une réponse `stream-advice` (serde : enum à étiquette interne `op`,
  * champs inconnus refusés), contrôlés, décrits, appliqués au document TOML (st_tedit) et écrits

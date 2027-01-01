@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/fluxhist.rs (historique des flux RTCM, toutes les 10 s) et de
  * `agents::cn0_by_band` (C/N0 moyen par bande au-dessus de 15°) : relevé d'une chaîne (`sample`,
  * fonction privée), colonnes réduites (`columns`) et rapport de qualité (`report_of`). Calculs en

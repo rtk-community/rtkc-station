@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Essai : le cas sd_storage ne dépend pas du remplissage du disque de la machine.
 
 L'alerte d'un volume (« ok », « warning » dès 90 %, « critical » dès 95 %) vient de la place

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Chiffrement age v1 (https://c2sp.org/age) tel que le crate age 0.12 le fait pour la sauvegarde
  * de la Station (backup.rs) : destinataires X25519 en Bech32 (`age1…`), identités
  * `AGE-SECRET-KEY-1…`, en-tête avec la strophe « grease » aléatoire, MAC HMAC-SHA256, charge

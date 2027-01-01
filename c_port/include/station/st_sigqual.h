@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/sigqual.rs : qualité du signal d'une chaîne (multitrajet, sauts,
  * complétude, verdict IGS) par fenêtres de 15 min, 24 h gardées. La boucle tokio (`run`) est
  * écrite ici en machine à états : une trame reçue (`st_sigqual_frame`), un tic de 5 s

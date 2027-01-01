@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Exécutable de la Station (port de crates/station : src/lib.rs, bin/station.rs et
  * bin/master.rs ; lot A, tranche 2). Un seul programme pour les deux anciennes éditions (une
  * seule Station, AGENTS.md § 1) : l'édition d'origine se lit au démarrage (st_provenance.h) ;

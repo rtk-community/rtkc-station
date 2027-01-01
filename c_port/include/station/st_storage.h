@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de crates/storage_inventory.rs (partie de la Station : `collect`, `enrich_smart`,
  * `smart_health`, `kind`, `unescape`) et de crates/storage_control.rs + local_control.rs
  * (`POST /api/system/storage` : commande validée, demande au contrôleur local par socket Unix,

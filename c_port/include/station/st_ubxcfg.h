@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/ubxcfg.rs : aperçu différentiel d'un profil u-blox (UBX-CFG-VALSET /
  * VALGET), trames, noms des clés, rendu texte, sauvegarde JSON (Backup), et la doublure
  * `Simulator` (réponses VALGET/VALSET ; ses sorties périodiques par une fonction à part). Le

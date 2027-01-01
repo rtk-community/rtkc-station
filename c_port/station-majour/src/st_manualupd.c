@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/manualupd.rs : `state`, `history_snapshot`, `install` (sauf
  * `extract`, dans st_mu_tar.c), `version_of` sur la boucle libevent, `confirm`. Voir
  * include/station/st_manualupd.h. POSIX.1-2008 (openat, mkdirat, unlinkat, fstatat, fdopendir). */
