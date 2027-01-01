@@ -30,17 +30,31 @@ class Base(B.Station):
         self.caster = socket.create_server(("127.0.0.1", port))
         self.recu = threading.Event()
 
+        def source(lien):
+            with lien:
+                try:
+                    lien.settimeout(45)
+                    requete = lien.recv(8192)
+                    if not requete:
+                        return
+                    lien.sendall(b"ICY 200 OK\r\n\r\n" if requete.startswith(b"SOURCE") else b"HTTP/1.1 200 OK\r\n\r\n")
+                    observations = B.trame(1077, 60)
+                    recu = b""
+                    while bloc := lien.recv(4096):
+                        recu = recu[-len(observations):] + bloc
+                        if observations in recu:
+                            self.recu.set()
+                except OSError:
+                    return
+
         def recevoir():
-            with self.caster.accept()[0] as lien:
-                lien.settimeout(45)
-                requete = lien.recv(8192)
-                lien.sendall(b"ICY 200 OK\r\n\r\n" if requete.startswith(b"SOURCE") else b"HTTP/1.1 200 OK\r\n\r\n")
-                observations = B.trame(1077, 60)
-                recu = b""
-                while bloc := lien.recv(4096):
-                    recu = recu[-len(observations):] + bloc
-                    if observations in recu:
-                        self.recu.set()
+            # Le test de disponibilité du port peut précéder la vraie source.
+            while True:
+                try:
+                    lien, _ = self.caster.accept()
+                except OSError:
+                    return
+                threading.Thread(target=source, args=(lien,), daemon=True).start()
 
         threading.Thread(target=recevoir, daemon=True).start()
 
@@ -81,6 +95,10 @@ def essayer(cas, mots):
         assert s.avant == relever(s.dir / "bin")
         assert s.reglages == (s.dir / "station.toml").read_bytes()
         print(cas, "programme installé, trame 1077 reçue, alerte critique, réglages et versions inchangés", flush=True)
+    except Exception:
+        if hasattr(s, "journal") and s.journal.is_file():
+            print(s.journal.read_text(errors="replace")[-2000:], file=sys.stderr)
+        raise
     finally:
         try:
             if hasattr(s, "p") and s.p.poll() is None:
