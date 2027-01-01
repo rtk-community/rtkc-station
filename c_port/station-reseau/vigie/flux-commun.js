@@ -5,7 +5,7 @@
 // (generateur/gen.py et pages.py : panel_head, kv, card, page_head ; subpages.py : rxpick,
 // line_chart ; complements.py et etats.py : blocs « Vide », « Désactivé », « Inconnu »).
 //
-// Règle (décision D6 du 16/12/2026) : les textes et les valeurs sont ceux de la Station ; ce
+// Règle : les textes et les valeurs sont ceux de la Station ; ce
 // qu'elle ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7).
 /* global Vigie */
 var VigieFlux = (function () {

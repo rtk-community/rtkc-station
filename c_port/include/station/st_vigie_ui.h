@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Interface Vigie de la Station C : fichiers intégrés au programme (pages, feuille de style,
  * scripts, polices), table produite à la construction par c_port/vigie/embarquer.c depuis
  * station-reseau/vigie/ et c_port/vigie/polices/ (liste fermée : station-reseau/reseau.mk), puis

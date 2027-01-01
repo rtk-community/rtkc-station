@@ -1,4 +1,4 @@
-//! Caster NTRIP local (comme le « local caster » de RTKBase) : les rovers du site se connectent
+//! Caster NTRIP local : les rovers du site se connectent
 //! directement à la station, sans Internet.
 //!
 //! - `GET /` : table des sources (une ligne `STR` pour le point de montage) ; NTRIP v1

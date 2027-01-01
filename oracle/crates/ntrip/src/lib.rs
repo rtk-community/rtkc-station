@@ -447,7 +447,7 @@ impl Client {
     /// Lit des octets du flux de corrections. 0 = fin de flux.
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
         // Ligne vide d'un `ICY 200` arrivée après l'en-tête (écriture séparée du caster) : retirée
-        // pour que le consommateur ne reçoive que le flux (revue du 7/11).
+        // pour que le consommateur ne reçoive que le flux.
         while self.icy_separator > 0 {
             let avail = self.reader.fill_buf().await?;
             let Some(&b) = avail.first() else {
@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     /// Taille de bloc énorme après un premier bloc : erreur de protocole, jamais de panique ni
-    /// de tampon vidé (revue du 7/11, C4).
+    /// de tampon vidé (C4).
     #[tokio::test]
     async fn sourcetable_bloc_de_taille_enorme() {
         let resp = format!(

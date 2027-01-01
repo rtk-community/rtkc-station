@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Fabrique les flux du banc d'OSNMA (jeu INVENTÉ : aucune donnée réelle, aucun flux de récepteur) :
  * un fichier par scénario dans le dossier donné ; le banc (osnma.py) les envoie à la Station, une
  * fois par seconde, comme le ferait un récepteur. Le bloc OSNMA suit le format SUPPOSÉ de

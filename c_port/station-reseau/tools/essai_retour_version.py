@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Retour à la version publiée 1.0.0-rc.2 sans perdre de réglage : les deux vrais programmes se
 relaient dans le même dossier, sur 127.0.0.1 seulement.
 

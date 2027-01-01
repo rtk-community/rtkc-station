@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : fins de ligne et commentaires dans une table en ligne (TOML 1.1).
  *
  * toml_parser 1.1.5 (on_inline_table_open, opt_dot_keys) admet blancs, commentaires et fins de

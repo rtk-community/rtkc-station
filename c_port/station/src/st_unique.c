@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Une seule Station par configuration (voir st_unique.h). */
 #define _GNU_SOURCE /* struct ucred, accept4 */
 #include "station/st_unique.h"

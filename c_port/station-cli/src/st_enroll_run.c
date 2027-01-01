@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Appairage automatique initial (`--enroll-invitation`) : station-core/src/enrollment.rs
  * (`run_with_attempts`, `retry_attempts`, `run`, `request`, `installed`, `save_journal`) sur une
  * boucle libevent par requête. Les parties pures (invitation, empreinte, contrôles du reçu) sont

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Moteur des chaînes de la Station (lot A, tranche 2). Voir st_chaines.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
@@ -62,7 +62,7 @@
 #include "st_releve.h"
 #include "../../station/src/st_util.h"
 
-/* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
+/* Agent NTRIP : nouveau nom dans le programme unique, ancien nom de l'oracle ailleurs. */
 #define AGENT st_prov_texte("NTRIP RtkcStation/" ST_VERSION, "NTRIP RTKCStation/" ST_VERSION)
 #define BTX_CAP 2048
 #define RAW_CAP 512

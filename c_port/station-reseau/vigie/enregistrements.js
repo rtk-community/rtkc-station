@@ -4,7 +4,7 @@
 // enregistrements.html, -r1, -r2, -r3 et -etats-vides, mêmes éléments que leur générateur
 // (generateur/pages.py : enregistrements, page_head, card, field ; generateur/etats.py : carte).
 //
-// Règle (décision D6 du 16/12/2026) : les textes et les valeurs sont ceux de la Station ; ce qu'elle
+// Règle : les textes et les valeurs sont ceux de la Station ; ce qu'elle
 // ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7). Sources :
 //   /api/records (fichiers des sorties « file » et « rinex », par jour), /api/records/push (journal
 //   des envois au dépôt, push.jsonl), /api/config (réglages des sorties : période, dépôt),

@@ -32,7 +32,7 @@ pub fn tables_casse() {
         }
     }
     println!("/* SPDX-License-Identifier: AGPL-3.0-or-later");
-    println!(" * Copyright (C) 2024-2026 Jean-Charles Lavaux */");
+    println!(" * Copyright (C) 2024-2026 RTK Community */");
     println!("/* Engendré par oracle-station-diag (`station-diag-oracle tables-casse`) depuis la bibliothèque");
     println!(" * standard de Rust : classes de la règle du sigma final de `str::to_lowercase` (1 :");
     println!(" * Case_Ignorable, 2 : Cased). Ne pas modifier à la main. */");

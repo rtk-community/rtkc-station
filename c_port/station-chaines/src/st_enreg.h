@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Un enregistrement (sortie `file` ou `rinex`) dans son propre fil, propre au C. Un disque peut ne plus répondre sans
  * rendre d'erreur (disque USB débranché, disque réseau perdu) : ce fil attend alors, seul. La diffusion, la page et les
  * enregistrements des autres disques continuent.

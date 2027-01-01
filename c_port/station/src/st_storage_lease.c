@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de crates/storage_lease.rs (voir st_storage_lease.h). */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE /* flock (Linux), comme libc::flock du Rust ; le reste est POSIX.1-2008 */

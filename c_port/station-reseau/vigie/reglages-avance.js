@@ -3,7 +3,7 @@
 // /api/settings (chaînes, groupes d'antenne, secours, complément, journal des réglages),
 // /api/vigie/reglages (niveau du journal, fuseau horaire et serveurs de temps de la machine, lus par
 // la Station C).
-//   - Fonctions (offertes à toutes les Stations, décision du propriétaire du 16/12/2026 : plus de mode
+//   - Fonctions (offertes à toutes les Stations, plus de mode
 //     simple ni pro) : contrôle croisé (même groupe d'antenne, antenna_group_set), entrée de secours
 //     (base voisine en secours des récepteurs, secours_set), secours et complément des constellations
 //     (secours_set, complete_set).

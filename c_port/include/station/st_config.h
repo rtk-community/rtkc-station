@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/config.rs : `station.toml` (Config et ses parties, avec les
  * structures de configuration des modules de la tranche 2 qu'il contient : hub::HubConfig,
  * backup::BackupConfig, notify::NotifyConfig, snmp::SnmpConfig, mode::Mode). Lecture comme
@@ -177,7 +177,7 @@ size_t st_config_receivers(const st_config *c);
  * démarrage). Les essais de parité ne le demandent jamais : ils gardent le comportement du Rust. */
 st_mode st_edition_mode(bool master);
 void st_mode_auto_set(bool on);
-/* Écart voulu avec l'oracle Rust (16/12/2026) : plus de mode simple/pro. st_config_mode et
+/* Écart voulu avec l'oracle Rust : plus de mode simple/pro. st_config_mode et
  * st_edition_mode rendent toujours ST_MODE_PRO. Avec `on`, ils retrouvent le comportement hérité de
  * l'oracle ; usage réservé aux essais de parité (docs/migration-c/ecarts-station-tout-pro.md). Même
  * usage pour le secours d'une autre antenne : voir st_router dans st_route.h. */

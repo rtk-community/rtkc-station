@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aides du banc de la tranche 2 (rinex en réseau) : dossier vidé, fichier entier, gzip relu,
  * arborescence comparée comme oracle-station-rinex/src/m_run.rs (`arbre`). */
 #ifndef SRX_TH_H

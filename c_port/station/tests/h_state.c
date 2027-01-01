@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : state.rs (JSON, unplugged, overall_health, note_switch), autonomous.rs,
  * crosscheck.rs. Les chaînes de l'oracle arrivent en JSON (serde) et sont relues ici en structures
  * C (mémoire du cas). */

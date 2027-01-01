@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Surveillance en marche (lot A, tranche 2) : port de `sample_host`, `sample_pipes`, `tick`,
  * `current` et `history` de station-core/src/monitor.rs. La boucle de 10 s est un minuteur
  * libevent (st_api). Lecture de /proc et /sys comme le Rust ; `adjtimex` (Linux) pour l'état de

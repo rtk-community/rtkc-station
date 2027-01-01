@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Remettre une copie quand station.toml ne peut pas recevoir de second nom : fichier d'un autre compte, ou carte
  * sans liens. Le refus du noyau est simulé ; lancé par root, le vrai cas est joué aussi. */
 #define _GNU_SOURCE

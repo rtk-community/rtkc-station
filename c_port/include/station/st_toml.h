@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lecteur TOML à la manière de `toml::from_str` 1.2.1 (toml_parser 1.1.5, spécification TOML
  * 1.1) : même texte accepté ou refusé (grammaire, échappements \e et \xHH, tables en ligne sur
  * plusieurs lignes avec virgule finale, secondes facultatives, règles des tables implicites,

@@ -1,6 +1,5 @@
 /*
- * Station de RTK Community : onglet « Flux » — contrôle des flux RTCM chaîne par chaîne, façon Spider /
- * Pivot : messages par seconde et par type, satellites par constellation, C/N0 moyen par bande,
+ * Station de RTK Community : onglet « Flux » — contrôle des flux RTCM chaîne par chaîne : messages par seconde et par type, satellites par constellation, C/N0 moyen par bande,
  * débit reçu, latence (1 h, 6 h, 24 h), C/N0 selon l'élévation, entrées (secours compris),
  * sorties, messages, contrôle croisé des récepteurs. Lit api/status et api/flux/history.
  */
@@ -143,7 +142,7 @@
     return `<div class="ch"><b>C/N0 selon l'élévation</b> <small>dB-Hz · un point par signal</small><svg viewBox="0 0 ${W} ${H}">${g}</svg>
       <div class="lg">${bands.map((b) => `<span><i style="background:${BANDCOL[b] || "#888"}"></i>${esc(BAND[b] || b)}</span>`).join("")}</div></div>`;
   }
-  /** Vue du ciel (7/11) : carte polaire, nord en haut, zénith au centre ; un point par satellite,
+  /** Vue du ciel : carte polaire, nord en haut, zénith au centre ; un point par satellite,
    *  couleur de la constellation, plus clair quand son meilleur C/N0 est faible. Un secteur vide
    *  montre une obstruction. */
   function polar(p) {

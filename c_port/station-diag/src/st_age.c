@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Chiffrement age v1 de la sauvegarde (voir st_age.h). */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_age.h"

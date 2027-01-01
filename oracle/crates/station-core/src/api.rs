@@ -292,7 +292,7 @@ fn session_cookie(h: &axum::http::HeaderMap) -> Option<String> {
     crate::actionsession::cookie_token(h.get(header::COOKIE).and_then(|v| v.to_str().ok()))
 }
 
-/// Session de connexion (décision du propriétaire, 11/11/2026) : reconnaît le navigateur qui a
+/// Session de connexion : reconnaît le navigateur qui a
 /// donné le mot de passe (cookie), ou un script qui le donne en HTTP Basic. Même règle depuis le
 /// réseau local, par le tunnel du hub ou derrière un relais HTTPS.
 async fn mark_session(

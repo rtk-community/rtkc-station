@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Limite de corps choisie d'après des en-têtes bruts, et connexions silencieuses avec un délai court
  * (station/st_cnx.h). Le reste du module est essayé sur la vraie Station par banc/limites.py. */
 #include <arpa/inet.h>

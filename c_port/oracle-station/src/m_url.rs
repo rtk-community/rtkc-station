@@ -68,7 +68,7 @@ pub fn tables() {
     let nfd = DecomposingNormalizerBorrowed::new_nfd();
     let ccc = CodePointMapData::<CanonicalCombiningClass>::new();
     println!("/* SPDX-License-Identifier: AGPL-3.0-or-later");
-    println!(" * Copyright (C) 2024-2026 Jean-Charles Lavaux */");
+    println!(" * Copyright (C) 2024-2026 RTK Community */");
     println!("/* Tables IDNA (UTS 46) et NFC tirées de idna_adapter 1.2.2 / ICU4X 2.4 par");
     println!(" * `station-oracle --tables-idna` : ne pas modifier à la main. */");
     table_map("IDNA_MAP", &|c| a.map_normalize(chars_of(c)).collect());

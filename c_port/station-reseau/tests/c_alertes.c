@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* File des alertes envoyées (st_alertes.h), contrôles propres au C : heure donnée, envois simulés. */
 #include <stdio.h>
 #include <stdlib.h>

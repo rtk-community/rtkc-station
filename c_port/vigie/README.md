@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Interface Vigie : pièces communes au hub C et à la Station C
 
-Décisions du propriétaire du 15/12/2026 : l'interface « Vigie » des maquettes est celle des
+L'interface « Vigie » des maquettes est celle des
 programmes C23, et tout doit correspondre aux maquettes et fonctionner comme elles (feuilles de
 style, HTML5, polices, thèmes). Inventaire et ordre des pages : `docs/maquettes/INVENTAIRE-VIGIE.md`.
 

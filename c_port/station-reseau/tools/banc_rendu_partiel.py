@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Banc du rendu partiel de la Vigie de la Station C (protocole c_port/docs/station-vigie-rendu-partiel.md) :
 une Station C neuve sur 127.0.0.1 avec deux faux récepteurs (la même que tools/essai_vigie_station.py),
 puis les pages relues à intervalle, mesurées dans Chromium (scripts/banc-station-vigie-rendu-partiel.cjs).

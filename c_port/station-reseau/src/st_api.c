@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/api.rs (lot A, tranche 2) sur libevent `evhttp`. Voir st_api.h. */
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700 /* realpath (POSIX.1-2008, option XSI) */
@@ -2322,8 +2322,7 @@ static void system_logs_txt(ctx_t *c, st_resp *out)
     out->status = 200;
     hdr(out, "content-type", "text/plain; charset=utf-8");
     hdr(out, "cache-control", "no-store");
-    /* Nom du fichier téléchargé : « rtkc-… » dans le programme unique (décision du 17/12/2026,
-     * « tout renommer »), celui du Rust sinon. */
+    /* Nom du fichier téléchargé : « rtkc-… » dans le programme unique (« tout renommer »), celui du Rust sinon. */
     hdr(out, "content-disposition", st_prov_texte("attachment; filename=\"rtkc-station.log\"", "attachment; filename=\"rtkc-station.log\""));
     st_logs_text(&out->body);
 }

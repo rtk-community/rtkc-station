@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag.rs et diag/{kernel,network,host,receiver}.rs (lot A, tranche 2,
  * point 6) : diagnostic du récepteur (chaîne par chaîne), du réseau et du micro-ordinateur,
  * journaux (station, service, noyau), rapport texte pour le support. `diag/redact.rs` est porté

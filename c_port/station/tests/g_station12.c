@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_settings.rs. Les
  * changements tirés sont bâtis en JSON (objets à clés triées, comme serde_json::Map) ; les
  * cas gardés dépendent de la lecture du changement, de la configuration et du document,

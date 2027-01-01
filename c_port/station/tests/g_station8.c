@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_files.rs, m_mode.rs,
  * m_ubx.rs. Les tirages de m_files.rs ne dépendent pas des fichiers créés (le Rust tire puis
  * agit) : aucun dossier n'est touché ici. */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/notify.rs (lot A, tranche 2), partie sans réseau : serveur SMTP
  * (`parse_smtp`), URL des canaux (`check_url`), `channels`,
  * `email_sender`, admission d'un envoi (niveau minimal, résolutions, silence par clé), titre et

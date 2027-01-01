@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Source du faux exécutable de l'oracle des mises à jour : FAUX_C de
  * c_port/oracle-station-majour/src/m_manualupd.rs, recopié tel quel. `cc -O1 -o faux faux.c`
  * (gcc 13.3.0 d'Ubuntu 24.04, x86_64) redonne faux-exe.bin octet pour octet (voir

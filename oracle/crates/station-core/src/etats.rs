@@ -1,11 +1,11 @@
 //! Journal des changements d'état visibles (liaison au hub, mode base SSR) : chaque passage
 //! vert → orange → rouge, ou retour au vert, avec l'heure, la raison brute, la cause probable et
-//! quoi faire, en mots simples (retour du propriétaire, 11/11/2026). Lu par Diagnostics ›
+//! quoi faire, en mots simples. Lu par Diagnostics ›
 //! Journaux ; les cartes orange ou rouges y renvoient (« Voir dans Diagnostics »).
 //!
 //! Fichier `journal-etats.jsonl` dans le dossier de la station, 500 lignes au plus.
 //!
-//! Liaison au hub (retours du propriétaire du 30/11/2026, point 12) : une coupure courte qui se
+//! Liaison au hub : une coupure courte qui se
 //! rétablit seule n'est pas une alerte. Elle tient une seule ligne, écrite à son retour
 //! ([`record_brief`]) ; seule une coupure qui dure ([`BRIEF_MS`]) ou qui ne se réglera pas en
 //! réessayant devient un incident, avec sa cause probable et quoi faire.
@@ -465,7 +465,7 @@ mod tests {
 
     const NET: &str = "network : error sending request";
 
-    /// Retours du propriétaire du 30/11/2026, point 12 : la coupure de 02:30 (30 s à 1 min,
+    /// La coupure de 02:30 (30 s à 1 min,
     /// rétablie seule) n'est pas une alerte et tient une seule ligne, sans « câble, box, Wi-Fi ».
     #[test]
     fn une_coupure_courte_retablie_seule_tient_une_ligne_sans_alerte() {

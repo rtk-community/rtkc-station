@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/records.rs : archive des enregistrements (sorties `file` et `rinex`
  * rangées par jour) : contrôle borné d'un fichier RINEX (gzip multi-membres par zlib, CRINEX par
  * ge_crx_decompress_limited), liste bornée, résolution d'un jour ou d'un fichier sous le dossier

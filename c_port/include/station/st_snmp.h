@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/snmp.rs (lot A, tranche 2) : agent SNMP v1/v2c en lecture seule.
  * `parse_oid`, `SnmpConfig::validate`, BER (`encode_value`, `decode_request`, `encode_request`,
  * `decode_response`), objets servis (`objects`) et réponse (`answer`). La boucle UDP (`serve` :

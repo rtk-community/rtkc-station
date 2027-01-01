@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C du port de la tranche 2 (station-core : réseau, API, interface). */
 #define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #include <arpa/inet.h>

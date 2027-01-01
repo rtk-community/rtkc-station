@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Sauvegarde chiffrée, ce que le C fait mieux que le Rust de référence (écarts voulus, st_backup.h) :
  * la purge ne touche que les archives de cette Station, l'archive contient tout ce qu'elle annonce
  * ou dit ce qui manque, un dépôt en panne n'use pas l'historique local, rien ne reste derrière un
