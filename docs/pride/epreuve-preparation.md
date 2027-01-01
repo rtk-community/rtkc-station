@@ -27,8 +27,12 @@ seuil gelé (10 mm à plat, 20 mm en hauteur) ne changent pas.
 
 ## Incident avant tout calcul (01/01/2027, 06:00 UTC)
 
-Le premier lancement s'est arrêté à la préparation des fichiers : `VILL00ESP` du jour 330 est en format
-compact 3.1, que le décompresseur ne lit pas. **Aucun cas n'avait été calculé.** Le protocole remplace par
-la réserve une station dont un fichier ne convient pas : l'outil fait maintenant ce remplacement au lieu
-de s'arrêter, sans autre changement. Nouvelle empreinte de `seuil-mesures.py` :
-`2723762580796f5ae66249b8c8ffe3c66d3fa733eb57d4e8686b0bc8d6a03b26`.
+Les deux premiers lancements se sont arrêtés à la préparation des fichiers, **avant qu'un seul cas soit
+calculé** : des fichiers du jour 330 sont en format compact 3.1 (RINEX 4.02), que le décompresseur employé
+(RNXCMP 4.1, par `hatanaka` 2.8.1) ne lit pas. Écarter ces stations aurait contredit le protocole, qui
+prévoit d'employer les fichiers RINEX 4, et épuisait la réserve. L'outil emploie maintenant `crx2rnx` de
+**RNXCMP 4.2.0** (GSI, `RNXCMP_4.2.0_src.tar.gz`, SHA-256
+`9a452d2908a27c5b3152cc424e048847221c065e97f6b1f1a585c7b0c34fbace`). Vérifié avant : sur trois fichiers en
+3.0, dont un du réglage, les deux décompresseurs rendent les mêmes octets. Aucun autre changement.
+Nouvelle empreinte de `seuil-mesures.py` :
+`762086a716771aa377dcd723caf531764036ce61ec21edb180ab04c6b81d0871`.

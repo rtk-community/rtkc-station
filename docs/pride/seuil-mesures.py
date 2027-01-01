@@ -3,14 +3,14 @@
 # Copyright (C) 2024-2026 RTK Community
 """Mesures du seuil « vérifiée par PRIDE » (docs/pride/protocole-seuil.md).
 
-Usage : seuil.py reglage|epreuve  (lancé en administrateur, avec le venv qui a `hatanaka`). Les fichiers absents sont
+Usage : seuil.py reglage|epreuve  (lancé en administrateur). Les fichiers absents sont
 téléchargés ; relancé après une coupure, il garde chaque cas déjà rendu (res.json) et ne le recalcule pas.
 """
 import bisect, concurrent.futures, datetime, gzip, hashlib, json, math, os, pathlib, resource, shutil, subprocess, sys, time
 
-import hatanaka
-
 RACINE = pathlib.Path('/var/tmp/seuil')
+# RNXCMP 4.2.0 (GSI), lit le format compact 3.1 des fichiers RINEX 4
+CRX2RNX = '/var/tmp/seuil/outil/crx2rnx'
 BRUT, CAS = RACINE / 'brut', RACINE / 'cas'
 # réglage : programme de d55eed1b ; épreuve : programme reconstruit depuis 8b8afcd1
 STATION = '/var/tmp/seuil/rtkc-station-8b8afcd1'
@@ -172,11 +172,11 @@ def preparer_station(nom, jour, retouches):
         url = f'https://igs.bkg.bund.de/root_ftp/IGS/obs/2026/{jour}/{nom}_R_2026{jour}0000_01D_30S_MO.crx.gz'
         if subprocess.run(['curl', '-sS', '-L', '-m', '600', '-f', '-o', str(src), url]).returncode:
             return None
-    try:
-        texte = hatanaka.decompress(src.read_bytes()).decode('latin-1').split('\n')
-    except hatanaka.HatanakaException:
-        retouches.append(f'{nom} {jour} : format compact illisible par le décompresseur, station remplacée')
+    d = subprocess.run([CRX2RNX, '-'], input=gzip.decompress(src.read_bytes()), capture_output=True)
+    if d.returncode:
+        retouches.append(f'{nom} {jour} : format compact illisible, station remplacée')
         return None
+    texte = d.stdout.decode('latin-1').split('\n')
     if texte[0].lstrip().startswith('4.'):
         texte[0] = '     3.04' + texte[0][9:]
         retouches.append(f'{nom} {jour} : en-tête RINEX 4 réétiqueté 3.04')
