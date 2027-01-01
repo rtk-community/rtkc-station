@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux de comparaison des pages Diagnostics de la Station (tests/vigie/diagnostics*.json) : réponses
 de l'API de la Station qui donnent les valeurs des maquettes (docs/maquettes/station-accueil/vigie/,
 generateur/pages.py diagnostics, subpages.py diag_*, complements.py acces, etats_station.py) : mêmes

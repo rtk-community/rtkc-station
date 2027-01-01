@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/manualupd.rs (mise à jour manuelle de la Station, sans hub : le
  * propriétaire envoie depuis la page le binaire de la publication, ou son archive `.tar.gz`, avec
  * son manifeste signé). Lot A, tranche 2, point 5.

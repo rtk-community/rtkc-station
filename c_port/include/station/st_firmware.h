@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/firmware.rs (lot H, mise à jour du firmware d'un récepteur
  * Septentrio par `exeResetReceiver, Upgrade, none` puis envoi du `.suf`) : chargement du
  * fichier (`load_suf`), lecture de l'identification (`Identification::parse`), rapport

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/position.rs : vue de `GET /api/position` (position déclarée, repère,
  * origine, convention d'antenne, contrôle de position du hub et position qui en découle). */
 #ifndef ST_POSITION_H

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/snmp.rs, partie pure (lot A, tranche 2). Voir st_snmp.h. */
 #include "station/st_snmp.h"
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : modifier un enregistrement suspendu ne le remet pas en marche (écart
  * voulu avec le Rust, dont recording_set perd « enabled = false »). */
 #define _POSIX_C_SOURCE 200809L

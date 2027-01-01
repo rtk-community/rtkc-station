@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag/kernel.rs : classement des lignes du noyau, lecture de
  * `journalctl -o json` et de `dmesg -x --time-format iso`, résumé et lignes utiles. */
 #define _POSIX_C_SOURCE 200809L

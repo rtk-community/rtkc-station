@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Courriel des alertes (lot A, tranche 2) : ce que `notify::send_mail` demande à lettre 0.11.24
  * (et à email-encoding 0.4.3, email_address 0.2.9, quoted_printable 0.5.2, idna 1.1.0),
  * sans bibliothèque de courriel :

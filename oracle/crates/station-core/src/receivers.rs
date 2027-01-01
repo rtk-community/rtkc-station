@@ -1,6 +1,6 @@
 //! Profils de récepteurs (jalon 3) : commandes qui mettent un u-blox ZED-X20P, un Unicore UM980 ou
 //! un Septentrio mosaic (X5, G5) en station de base RTCM 3 (MSM, position fixe, éphémérides), ou
-//! un u-blox (ZED-F9P neuf) en sortie de données brutes UBX comme RTKBase, que la station
+//! un u-blox (ZED-F9P neuf) en sortie de données brutes UBX, que la station
 //! convertit elle-même en RTCM 3 (`ublox_raw`). Générées et vérifiées ici par un
 //! récepteur simulé qui les relit ; **jamais envoyées à un vrai récepteur** par la station tant
 //! que le propriétaire ne l'a pas décidé (jalon 5) : `--print-profile` les affiche pour relecture.
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub enum ReceiverModel {
     /// u-blox en base RTCM 3 native (ZED-X20P, et ZED-F9P : mêmes clés CFG-MSGOUT et CFG-TMODE).
     UbloxX20p,
-    /// u-blox (ZED-F9P, ZED-X20P) en sortie brute comme RTKBase : UBX-RXM-RAWX, RXM-SFRBX et
+    /// u-blox (ZED-F9P, ZED-X20P) en sortie brute : UBX-RXM-RAWX, RXM-SFRBX et
     /// NAV-PVT ; la station en fait du RTCM 3 (MSM7, éphémérides) et ajoute la 1005 déclarée.
     /// Ni mode base (TMODE) ni sortie RTCM dans le récepteur : la position vient de la station.
     UbloxRaw,
@@ -305,7 +305,7 @@ pub const USB_OUTPROT_UBX: u32 = 0x1078_0001;
 /// Modèle dynamique de navigation (2 : stationnaire).
 pub const NAVSPG_DYNMODEL: u32 = 0x2011_0021;
 
-/// u-blox en sortie brute comme RTKBase (ZED-F9P neuf, ou X20P) : mesures RXM-RAWX et trames
+/// u-blox en sortie brute (ZED-F9P neuf, ou X20P) : mesures RXM-RAWX et trames
 /// de navigation RXM-SFRBX à chaque époque, NAV-PVT pour la position de l'assistant, MON-RF
 /// toutes les 10 s (état de l'antenne et brouillage, lus par la Station), modèle stationnaire,
 /// cadence `rate_hz`. Rien d'autre n'est touché (NMEA, RTCM, signaux, débit du
@@ -1060,7 +1060,7 @@ mod tests {
             .contains("setPVTMode"));
     }
 
-    /// F9P neuf en sortie brute comme RTKBase : RAWX, SFRBX et NAV-PVT à chaque époque sur le
+    /// F9P neuf en sortie brute : RAWX, SFRBX et NAV-PVT à chaque époque sur le
     /// port choisi, UBX autorisé en sortie (UART2 ne sort que du RTCM d'usine), modèle
     /// stationnaire ; ni TMODE ni RTCM ; rien de gravé sans `persist`.
     #[test]

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer de l'appairage. FZ_CIBLE choisit l'entrée lue :
  *   0 sa_code       : empreinte d'AC, clé publique et aléas reçus (`code`, `parse_pub`)
  *   1 sa_signe      : requête signée reçue (en-têtes X-Pairing-Time et X-Pairing-Signature,

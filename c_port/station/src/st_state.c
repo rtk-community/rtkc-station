@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/state.rs, autonomous.rs, crosscheck.rs (voir st_state.h). */
 #include "station/st_state.h"
 #include "station/st_place.h"

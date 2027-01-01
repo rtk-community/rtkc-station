@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Extracteur `Json<T>` d'axum 0.8 pour des structures plates (lot A, tranche 2) : même lecture
  * que `serde_json::Deserializer::from_slice` (1.0.154) suivie de `serde_path_to_error` puis
  * `end()`, mêmes refus (400 « Failed to parse the request body as JSON: … » pour une erreur de

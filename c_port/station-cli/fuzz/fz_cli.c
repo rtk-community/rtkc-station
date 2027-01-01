@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer de l'exécutable (lot A, tranche 2, point 7). FZ_CIBLE choisit l'entrée lue :
  *   0 scl_args       : arguments de la ligne de commande (séparés par des octets nuls)
  *   1 scl_save       : requêtes de la Station en service (réglages, essai caster, position),

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : provenance d'une Station pour le programme unique (st_provenance.h). */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -456,7 +456,7 @@ static void c_exemple_un_recepteur(void)
     ge_ds_free(&t);
 }
 
-/* Décision du 16/12/2026 : plus de mode simple/pro, tout est pro d'origine. Ces contrôles tournent
+/* Plus de mode simple/pro, tout est pro d'origine. Ces contrôles tournent
  * SANS le mode hérité (comportement de production) ; les contrôles ci-dessus, eux, gardent le mode
  * hérité qui sert à la parité avec l'oracle Rust (qui applique encore simple/pro). */
 static void c_exemple_tout_pro(void)

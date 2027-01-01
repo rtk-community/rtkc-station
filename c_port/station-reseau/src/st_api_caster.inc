@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* POST /api/setup/test-caster sur la Station en service. Les extracteurs
  * JSON restent communs à cette route et à la maintenance du récepteur. */
 #include "station/st_cli.h"

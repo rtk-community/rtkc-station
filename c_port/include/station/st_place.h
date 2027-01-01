@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Place des enregistrements (sorties `file` et `rinex`), propre au C. La durée de conservation ne suffit pas sur
  * une petite carte. Quand le disque des enregistrements est presque plein, l'administrateur a deux choix
  * (réglage `enregistrements_plein` de vigie-ajouts.json) :

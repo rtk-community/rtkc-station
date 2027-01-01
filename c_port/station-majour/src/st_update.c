@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/update.rs : parties pures et bascule A/B sur disque (voir
  * include/station/st_update.h). POSIX.1-2008 (openat, mkdirat, symlinkat, renameat, linkat) et
  * flock de Linux pour `File::try_lock` ; OpenSSL pour SHA-256 et Ed25519. */

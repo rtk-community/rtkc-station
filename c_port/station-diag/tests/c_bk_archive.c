@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aller-retour des archives de sauvegarde en C (sortie du Rust, étape 7).
  *
  * Le cas sd_bk_archive de l'oracle du diagnostic est mis à part du gel : l'oracle tire ses clés age

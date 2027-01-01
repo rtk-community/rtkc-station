@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Jeux de comparaison du groupe « Réglages » de la Station (tests/vigie/reglages*.json) : réponses de
 l'API de la Station C (format exact relevé sur la vraie Station d'essai : /api/settings,
 /api/vigie/reglages, /api/vigie/settings, /api/position, /api/antennes, /api/pairing/poll) qui donnent
@@ -198,7 +198,7 @@ def jeu(nom, page, maquette, api, ecarts):
 
 
 def main():
-    # Une seule Station, toutes les fonctions pour tous (décision du propriétaire du 16/12/2026) : plus de
+    # Une seule Station, toutes les fonctions pour tous : plus de
     # jeux « -simple ».
     base = {'/api/settings': reglages(), '/api/position': position(), '/api/antennes': ANTENNES}
     jeu('reglages', 'reglages.html', 'reglages.html', base, [SWITCH, SAUVE, MODIF] + SAISIE)
@@ -214,10 +214,10 @@ def main():
                      "seule (le niveau du journal et le fuseau horaire se règlent sur la machine, pas par la Station) ; chaque liste "
                      "n'a qu'une option, les deux listes sont pareilles et comptent pour une (la maquette en propose 3 et 2)",
                      'D7 (fonction impossible) ; ' + DEC),
-          # Huitième amendement du protocole (17/12/2026) : lignes d'interrupteur comptées.
+          # Huitième amendement du protocole : lignes d'interrupteur comptées.
           ec('main section.p.c7 > div:nth-child(2)', 'C1', "ligne « Mode pro » des « Fonctions » : plus de mode simple ni "
              "d'interrupteur « Mode pro », toutes les fonctions sont là d'origine ; la page a une ligne d'interrupteur de moins "
-             "que le dessin", "décision du propriétaire du 16/12/2026 (tout est pro d'origine, une seule Station)")]
+             "que le dessin", "écart voulu (tout est pro d'origine, une seule Station)")]
     jeu('reglages-avance', 'reglages-avance.html', 'reglages-avance.html',
         {'/api/settings': reglages(fonctions=True), '/api/vigie/reglages': vue_reglages()}, av)
     jeu('reglages-donnees', 'reglages-donnees.html', 'reglages-donnees.html', {'/api/vigie/settings': vigie_settings()},

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Récepteur depuis l'assistant de mise en route (station-core/src/setup.rs : `sniff`, `gga_llh`,
  * `Sniff::protocol`, `advice`, `detect`, `read_for`, boucle de `survey_start`, `survey_get`,
  * `survey_stop`, `stop_survey`, `rx_profile`, `rx_notes`, `rx_warnings`, `open`, `open_rw`,

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/position_report.rs : lecture d'un rapport de calcul de position
  * collé (IGN « Calcul GNSS en ligne », OPUS, RTKLIB .pos, repli générique). */
 #ifndef ST_POSITION_REPORT_H

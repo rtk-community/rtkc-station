@@ -208,7 +208,7 @@ async function verifierDebits(navig, base, fautes) {
   });
   pr.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));
   try {
-    // Anciennes adresses (recette du 17/12/2026) : la racine, une ancienne ancre « /#… », le lien
+    // Anciennes adresses : la racine, une ancienne ancre « /#… », le lien
     // d'appairage du hub et l’ancienne page de mise en route mènent aux pages Vigie.
     for (const [depart, arrivee] of [['/', '/vigie/accueil.html'], ['/#reglages/station', '/vigie/accueil.html'],
       ['/#agents/bilan', '/vigie/accueil.html'], ['/pairing', '/vigie/reglages-appairage.html'],

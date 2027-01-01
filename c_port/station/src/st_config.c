@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/config.rs (voir st_config.h) : lecture serde depuis l'arbre TOML. */
 #include "station/st_config.h"
 
@@ -1391,7 +1391,7 @@ size_t st_config_receivers(const st_config *c)
     return n;
 }
 
-/* Décision du propriétaire du 16/12/2026 : plus de mode simple/pro, tout est pro d'origine (jusqu'à
+/* Plus de mode simple/pro, tout est pro d'origine (jusqu'à
  * 4 récepteurs, enregistrement horaire, secours, contrôle croisé, tous les casters). Hors essais,
  * le mode effectif est donc toujours ST_MODE_PRO ; la clé `mode` d'un ancien station.toml est lue
  * (donc acceptée) mais sans effet. `st_mode_herite_set(true)` rend le comportement de l'oracle

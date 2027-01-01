@@ -82,7 +82,7 @@ button:hover{filter:brightness(1.12)}
 @media (prefers-reduced-motion:reduce){.sweep,.live,.now{animation:none}.sweep{display:none}}
 .stale{display:flex;flex-direction:column;gap:16px;filter:grayscale(1)}
 .stale .sweep,.stale .live,.stale .now{animation:none}.stale .sweep{display:none}
-/* Animations (décision du propriétaire du 08/12/2026). Toutes s'arrêtent avec « Arrêter les animations »
+/* Animations. Toutes s'arrêtent avec « Arrêter les animations »
    et avec le réglage « réduire les animations » de l'appareil. */
 .app{position:relative}
 .app::before{content:"";position:absolute;z-index:60;top:0;left:0;right:0;height:2px;background:var(--G);transform-origin:left;opacity:0;pointer-events:none;animation:load 1.1s ease-out}

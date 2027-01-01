@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/reports.rs (rapports d'erreur vers le hub, document 15) : partie
  * pure. `scrub`, `fingerprint`, `HourFilter`, `body` (identifiant et instant fournis par
  * l'appelant : st_reports_body_now les tire). Le canal tokio et la couche `tracing` (envoi) sont

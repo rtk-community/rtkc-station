@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateurs des entrées des oracles de la Station, sans Rust (sortie du Rust, étape 5 :
  * c_port/station/gel-oracles/LISEZ-MOI.md). Outils communs, en fonctions `static inline` (un
  * seul en-tête, rien à ajouter aux Makefile des modules) : générateur pseudo-aléatoire des oracles

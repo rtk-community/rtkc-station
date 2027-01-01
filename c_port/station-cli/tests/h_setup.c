@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité de la détection et de la moyenne de position de l'assistant (`setup::sniff`,
  * `Sniff::protocol`, `advice`, boucle de `survey_start` : voir oracle-station-cli/src/m_setup.rs). */
 #define _POSIX_C_SOURCE 200809L

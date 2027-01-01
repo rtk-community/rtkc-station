@@ -45,7 +45,7 @@ pub fn ephemeris_id(payload: &[u8]) -> Option<EphId> {
         1020 => {
             // DF038 numéro (6), DF040 canal (5), DF104 (1), DF105 (1), DF106 P1 (2), DF107 t_k
             // (12 : 5 h + 6 min + 1 pour 30 s), DF108 Bn (1), DF109 P2 (1), puis DF110 t_b (7).
-            // (Audit du 8/11 : t_k était compté sur 5 bits, t_b lu dans t_k.)
+            // (t_k était compté sur 5 bits, t_b lu dans t_k.)
             let prn = r.u(6)? as u8;
             r.skip(5 + 1 + 1 + 2 + 12 + 1 + 1)?;
             ('R', prn, r.u(7)? as u32)

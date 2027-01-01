@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/hotplug.rs (récepteurs branchés à chaud ou à froid) et de la partie
  * de setup.rs qu'il emploie (`sniff`, comptes seulement) — lot A, tranche 2, moteur des chaînes.
  * Le premier récepteur d'une Station sans chaîne et en recherche

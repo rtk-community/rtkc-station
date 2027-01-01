@@ -1,4 +1,4 @@
-//! Session de connexion (décision du propriétaire, 11/11/2026, choix A) : après le mot de passe de
+//! Session de connexion : après le mot de passe de
 //! la station, donné **une** fois, le navigateur reçoit une session qui dure jusqu'à « Se
 //! déconnecter » : pas d'expiration au bout de trente minutes, elle survit à la fermeture de
 //! l'onglet comme au redémarrage de la station. Plus de code d'action ni de code TOTP par geste.

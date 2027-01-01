@@ -1,5 +1,4 @@
-//! Historique des flux RTCM, chaîne par chaîne (6/11 ; le propriétaire : « on n'a pas de skyplot,
-//! de graphiques des flux RTCM, SNR… au niveau de Spider et Pivot c'est la base »).
+//! Historique des flux RTCM, chaîne par chaîne.
 //!
 //! Toutes les 10 s, pour chaque chaîne : messages par seconde de chaque type RTCM, satellites par
 //! constellation, C/N0 moyen par bande (satellites au-dessus de 15°), latence, débit reçu. 24 h en
@@ -202,8 +201,7 @@ pub fn history(minutes: u64, max_points: usize) -> Value {
     })
 }
 
-/// Rapport de qualité d'une chaîne sur une période (comme le contrôle qualité de Spider ou de
-/// Pivot, sur ce que la station voit) : disponibilité, coupures de plus de 30 s, latence (médiane,
+/// Rapport de qualité d'une chaîne sur une période, sur ce que la station voit : disponibilité, coupures de plus de 30 s, latence (médiane,
 /// 95 %), satellites et C/N0 moyens, débit moyen de chaque type de message.
 pub fn report_of(points: &[&Point], from: i64, to: i64) -> Value {
     let step = STEP_S as i64 * 1000;

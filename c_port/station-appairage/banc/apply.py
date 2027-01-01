@@ -355,7 +355,7 @@ def corps_reponse(st, b, statut, ctype):
     return b
 
 
-# Nom du produit (décision du propriétaire du 17/12/2026 : tout renommer, anciens noms acceptés en
+# Nom du produit (tout renommer, anciens noms acceptés en
 # transition) : le programme unique C dit « RTKC » là où le Rust (oracle) dit « RTK Community »/« RTK Community »,
 # dans ces textes seulement : agent HTTP des requêtes au hub, nom du hub dans les refus d'appairage et
 # de liaison, nom par défaut d'un hub trouvé, commentaire d'une correction appliquée. Seul endroit de ce

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Le protocole du chargeur de ce fichier est réécrit d'après `src/um980_fw.c` de Decipede
  * (https://github.com/philippebourcier/decipede). Comme sa licence l'exige, sa mention de droits
  * et sa licence sont reproduites ci-dessous en entier. Le reste du fichier est à nous, sous

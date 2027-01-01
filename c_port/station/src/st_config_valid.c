@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de `Config::validate` (station-core/src/config.rs) et des petites fonctions qu'il appelle :
  * `SocketAddr::from_str` de Rust, `backup::check_remote`, `update::public_key_valid`, `{:?}`
  * d'une chaîne, sections [hub] (historique des clés, `hub::check_url`), [backup] (destinataires

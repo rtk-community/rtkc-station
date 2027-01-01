@@ -35,7 +35,7 @@ pub struct Binding {
     pub token: String,
     pub ca_pem: String,
     pub update_signing_key: String,
-    /// Chaque récepteur relié (11/11) ; un hub d'avant n'en rend qu'un, sans récepteur nommé.
+    /// Chaque récepteur relié ; un hub d'avant n'en rend qu'un, sans récepteur nommé.
     pub bases: Vec<BaseLink>,
     /// Port du caster du hub (sorties de publication), 2101 par défaut.
     pub caster_port: u16,
@@ -1020,7 +1020,7 @@ mod tests {
         .unwrap();
         let new = crate::config::Config::load(&path).unwrap();
         assert_ne!(new.hub[0].token_file, cfg.hub[0].token_file);
-        // Accord du propriétaire : un interrupteur, pour toute la liaison.
+        // Un interrupteur, pour toute la liaison.
         crate::settings::rewrite(
             &path,
             crate::Edition::Station,

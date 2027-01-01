@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Moteur des chaînes de la Station sur libevent 2.1 (lot A, tranche 2) : port de
  *   - lib.rs : `start` / `start_pipeline` (entrées, sorties, `route`), registre `raw_tx` des trames
  *     brutes du récepteur actif, `InputCtl` (pause et reprise d'une entrée) ;

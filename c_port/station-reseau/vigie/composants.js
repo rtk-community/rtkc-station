@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Interface Vigie de la Station C : composants communs des pages SANS DESSIN (fenêtre du mot de passe, entretien et micrologiciel des récepteurs).
 //
-// Règle (16/12/2026) : ces pages n'ont pas de dessin ; elles sont composées SEULEMENT avec les
+// Règle : ces pages n'ont pas de dessin ; elles sont composées SEULEMENT avec les
 // composants, classes et gabarits des dessins de la Station, feuille vigie.css sans aucune
 // modification. Chaque composant ci-dessous reprend la structure HTML d'un composant de dessin, cité
 // en commentaire, avec ses attributs style recopiés tels quels (aucun style inventé, aucune classe

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer du moteur des chaînes. FZ_CIBLE choisit l'entrée lue :
  *   0 sc_lcaster : requête d'un rover au caster local (en-tête, autorisation), table des sources
  *   1 sc_sink    : octets quelconques d'un récepteur (RTCM, UBX, SBF) en morceaux, `Sink`

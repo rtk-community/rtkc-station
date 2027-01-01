@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Disque qui ne répond plus, pour les essais (LD_PRELOAD) : tant que le fichier DISQUE_MUET existe, chaque accès à l'un
  * des dossiers qu'il nomme (un par ligne) attend, sans erreur, comme un disque débranché ou un disque réseau perdu.
  * L'essai tient ce fichier sous verrou (flock) : l'attente se fait dans le noyau, sans temps de processeur.

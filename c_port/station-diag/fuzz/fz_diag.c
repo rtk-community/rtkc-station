@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer du point 6 de la tranche 2 (pilier, system, backup, agents, diag).
  * FZ_CIBLE choisit l'entrée lue :
  *   0 sd_pilier : trames quelconques reçues des deux flux par le contrôle de position (1005,

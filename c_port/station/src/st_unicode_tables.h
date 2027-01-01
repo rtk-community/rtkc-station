@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Tables Unicode de la bibliothèque standard de Rust (rustc de l'oracle), générées par
  * `station-oracle --tables-unicode` : ne pas modifier à la main. */
 #ifndef ST_UNICODE_TABLES_H

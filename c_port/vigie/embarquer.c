@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /*
  * Outil de construction : écrit sur la sortie standard un fichier C qui contient les fichiers de
  * l'interface Vigie (vigie_fichiers.h), pour les intégrer au programme sans #embed.

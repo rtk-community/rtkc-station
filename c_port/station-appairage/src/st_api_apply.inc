@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Routes d'écriture de l'API (lot A, tranche 2, appairage) : `POST /api/settings/apply`,
  * `/api/advice/apply`, `/api/correction/apply`, réponses différées (appels au hub), sortie 76
  * après 2 s (`lifecycle::exit`). Inclus par station-reseau/src/st_api.c (types et aides privés

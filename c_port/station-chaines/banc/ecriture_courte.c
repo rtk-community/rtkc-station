@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Bibliothèque de l'essai serie_age.py (LD_PRELOAD), jamais livrée : le terminal ECRITURE_COURTE
  * n'accepte que 8 octets par écriture, comme un pilote série presque plein. Un pseudo-terminal
  * refuse sinon d'avance ce qu'il ne peut prendre en entier, et ne s'arrête jamais en pleine trame. */

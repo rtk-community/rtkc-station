@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/receiver_job.rs (contrat 18 : mise à jour du firmware du récepteur sur
  * ordre du hub) : contrôle de l'ordre signé (`check_order`), tâche et résultat (`Job`,
  * `JobResult`, lus et écrits comme serde), autorisation au redémarrage (`authorize_restart`),

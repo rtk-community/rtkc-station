@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Propre au C : une mise à jour de la Station n'est confirmée que si la base diffuse comme avant.
  * L'état d'avant vient de la surveillance (chaîne en service, muette ou non : st_monitor_run.h) ; après une
  * version qui ne le retenait pas, des relevés de cinq minutes de la page (« dernières 24 heures »). */

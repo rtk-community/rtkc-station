@@ -1,5 +1,5 @@
 /*
- * Station de RTK Community : onglets de la page (décision du propriétaire, 11/11/2026) — État · Réglages ·
+ * Station de RTK Community : onglets de la page — État · Réglages ·
  * Enregistrements · Flux · Diagnostics · Système. L'onglet Hub disparaît (la liaison, la correction
  * suggérée et les conseils vont dans Réglages › Station) ; Récepteur et Machine vont dans Système.
  * Chaque bloc porte `data-tab` ; seul l'onglet choisi est montré (classe `tab-off`).

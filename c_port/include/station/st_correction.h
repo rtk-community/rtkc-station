@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/correction.rs : pair local, âge de
  * l'observation du hub, contrôle de l'écart demandé, acquittement de déclaration, coordonnée
  * décalée, journal `corrections.jsonl`, réécriture de station.toml (`rewrite_config`,

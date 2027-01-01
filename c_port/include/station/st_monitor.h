@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/monitor.rs (lot A, tranche 2) : lecture de /proc (`parse_stat`,
  * `parse_meminfo`, `parse_net_dev`, `decode_throttled`), conditions et alertes avec hystérésis
  * (`conditions`, `update_alerts`), vue JSON de `GET /api/monitor` (`current`) et historique en

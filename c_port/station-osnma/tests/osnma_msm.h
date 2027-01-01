@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Fabricant de messages RTCM MSM (Galileo, MSM1 à MSM7) INVENTÉS, pour les essais du blocage OSNMA : les
  * valeurs sont une fonction de (niveau, champ, satellite, signal), jamais des mesures. Ce code est
  * indépendant de celui qui est testé (station/src/st_osnma_bloc.c). */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/backoff.rs : règles de reconnexion de la source NTRIP (document 7
  * du contrat d'API). `jitter()` (tirage aléatoire) et `classify` (erreur du client NTRIP, réseau)
  * restent à la tranche 2 ; `st_backoff_classify` en porte la règle sur un code d'erreur. */

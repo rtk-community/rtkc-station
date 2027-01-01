@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Démarrage quand station.toml est refusé (propre au C). La Station garde à côté de lui la dernière
  * configuration avec laquelle elle a marché une minute (« .station.toml.derniere-bonne », 0600) :
  *   - elle existe et reste valable : la Station tourne avec elle et continue de diffuser ;

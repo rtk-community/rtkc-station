@@ -76,7 +76,7 @@ le programme d'essai C calcule ses sorties (`GC_HARNESS_SORTIES`), et `tools/gel
 | `station-majour` (mises à jour : programme, mise à jour manuelle, firmware, travaux des récepteurs, Unicore) | 82 556 | 8 |
 
 Les neuf oracles de la Station sont figés. Les sept premiers ont été rejoués sans écart avec
-gcc-14 et avec clang-18, sans cargo dans le PATH, et sous ASan et UBSan (17/12/2026) ; le rejeu
+gcc-14 et avec clang-18, sans cargo dans le PATH, et sous ASan et UBSan ; le rejeu
 complet des neuf est décrit à l'étape 8 de `c_port/docs/station-sortie-du-rust.md`. Le diagnostic
 se rejoue sous `station-diag/tests/mesure-fixe.sh` avec le faux rclone des sauvegardes, comme son
 essai.

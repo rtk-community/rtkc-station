@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : boucles de fond (voir oracle-station-rinex/src/m_loops.rs) : fluxhist (corps de
  * `run`, `history`, `report`), etats (corps de `run`), sigqual (vraie boucle libevent, fenêtre
  * de 10 s, plusieurs chaînes à la fois). */

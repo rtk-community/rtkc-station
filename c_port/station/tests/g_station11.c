@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_reecriture.rs
  * (correction::rewrite_config, advice::find_patch, rewrite_config, journal). Les correctifs
  * (`Patch`) sont écrits en JSON et décrits par les fonctions C de advice, dont la parité vient de

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C des données Vigie (st_vigie.h) : fichiers d'historique bornés (ajout,
  * lecture, purge à 182 jours, taille, liens refusés), réglages `vigie.json`, collecteur (seaux
  * de 5 min complets seulement, désactivation qui efface). Dossiers temporaires sous /tmp. */
@@ -1420,7 +1420,7 @@ static void c_vigie_acces(void)
     free(d);
 }
 
-/* Chaque réglage n'efface que ses propres données (décision du propriétaire du 13/12/2026). */
+/* Chaque réglage n'efface que ses propres données. */
 static void c_vigie_effacements_separes(void)
 {
     char *d = tmpdir();

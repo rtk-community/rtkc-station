@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Cibles libFuzzer des points 4 et 5 de la tranche 2. FZ_CIBLE choisit l'entrée lue :
  *   0 sm_rxlogin : fichier `secrets/septentrio-login` ou réglage RTKBase (parse, ligne `login`),
  *                  réponse du récepteur à `login` (masquage)

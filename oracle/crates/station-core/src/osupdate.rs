@@ -1,4 +1,4 @@
-//! Mise à jour du système d'exploitation depuis la page Système (demande du propriétaire, 7/11).
+//! Mise à jour du système d'exploitation depuis la page Système.
 //!
 //! La station tourne sans privilège : comme pour le redémarrage de la machine, elle dépose une
 //! demande (`<STATION_BASE_DIR>/os/request`, « refresh » ou « upgrade ») qu'un service système
@@ -10,7 +10,7 @@
 //!
 //! Le service écrit dans un dossier à root, lisible par le groupe rtkc
 //! (`/var/lib/rtkc-station-os`, [`status_dir`]) — jamais dans le dossier de la station, où un
-//! lien posé par le compte de la station détournerait une écriture de root (revue, 7/11) :
+//! lien posé par le compte de la station détournerait une écriture de root :
 //! - `state` : `running <action> <unix>`, `done <action> <unix> reboot=<0|1>` ou
 //!   `failed <action> <unix> <étape>` ;
 //! - `progress` : marqueurs `phase:update` / `phase:upgrade` et lignes `APT::Status-Fd`

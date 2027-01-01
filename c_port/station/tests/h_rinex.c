@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parité : rinex.rs, parties synchrones (voir oracle-station/src/m_rinex.rs). */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
