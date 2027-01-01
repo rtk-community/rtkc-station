@@ -3,7 +3,8 @@
 # Copyright (C) 2024-2026 RTK Community
 """Mesures du seuil « vérifiée par PRIDE » (docs/pride/protocole-seuil.md).
 
-Usage : seuil.py reglage|epreuve  (lancé en administrateur, avec le venv qui a `hatanaka`)
+Usage : seuil.py reglage|epreuve  (lancé en administrateur, avec le venv qui a `hatanaka`). Les fichiers absents sont
+téléchargés ; relancé après une coupure, il garde chaque cas déjà rendu (res.json) et ne le recalcule pas.
 """
 import bisect, concurrent.futures, datetime, gzip, hashlib, json, math, os, pathlib, resource, shutil, subprocess, sys, time
 
@@ -11,7 +12,8 @@ import hatanaka
 
 RACINE = pathlib.Path('/var/tmp/seuil')
 BRUT, CAS = RACINE / 'brut', RACINE / 'cas'
-STATION = '/var/tmp/rtkc-pride-essai/usr/local/bin/rtkc-station'
+# réglage : programme de d55eed1b ; épreuve : programme reconstruit depuis 8b8afcd1
+STATION = '/var/tmp/seuil/rtkc-station-8b8afcd1'
 PRIDE = '/var/tmp/rtkc-pride-essai/opt/pride-pppar'
 ATX = pathlib.Path('/var/tmp/pride-jour/brux340/dem/antennes.atx')
 JEUX = {
@@ -216,6 +218,22 @@ def produits(jour):
     return d
 
 
+def telecharger(jours, stations):
+    base = 'https://igs.bkg.bund.de/root_ftp/IGS'
+    code = 'https://www.aiub.unibe.ch/download/CODE/2026'
+    voulus = []
+    for j in jours:
+        for f in ('05M_ORB.SP3', '30S_CLK.CLK', '01D_OSB.BIA', '01D_ERP.ERP', '01D_SOL.SNX'):
+            n = f'COD0OPSFIN_2026{j}0000_01D_{f}.gz'
+            voulus.append((n, f'{code}/{n}'))
+        voulus.append((f'brdc{j}.rnx.gz', f'{base}/BRDC/2026/{j}/BRDC00IGS_R_2026{j}0000_01D_MN.rnx.gz'))
+    for nom, url in voulus:
+        if not (BRUT / nom).exists():
+            if subprocess.run(['curl', '-sS', '-L', '-m', '900', '-f', '-o', str(BRUT / (nom + '.part')), url]).returncode:
+                raise SystemExit(f'téléchargement impossible : {url}')
+            (BRUT / (nom + '.part')).rename(BRUT / nom)
+
+
 def lancer(commande, sortie):
     """Programme lancé seul : durée, mémoire maximale, sortie."""
     code = ('import json,resource,subprocess,sys,time\n'
@@ -332,6 +350,7 @@ def main():
     jeu = sys.argv[1]
     stations, reserve, jours = JEUX[jeu]
     retouches, jobs, remplacees = [], [], []
+    telecharger(jours, stations)
     for jour in jours:
         produits_prets[jour] = produits(jour)
         sp3_prets[jour] = lire_sp3(produits_prets[jour] / 'orbites.sp3')
