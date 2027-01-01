@@ -1,0 +1,13 @@
+{
+  "severity": "security",
+  "fr": [
+    "Mot de passe demandé pour les réglages importants, les journaux et le diagnostic. À choisir dans Système › Machine.",
+    "Une mise à jour ratée revient seule à l'ancienne version. Des réglages refusés n'arrêtent plus la diffusion. Une base muette envoie une alerte.",
+    "Enregistrement des mesures à arrêter ou reprendre depuis la page. Une carte presque pleine met les enregistrements en pause."
+  ],
+  "en": [
+    "Password required for important settings, logs and diagnostics. Choose it in System › Machine.",
+    "A failed update goes back to the old version by itself. Refused settings no longer stop broadcasting. A silent base sends an alert.",
+    "Recording can be stopped or resumed from the page. Recordings pause when the card is almost full."
+  ]
+}

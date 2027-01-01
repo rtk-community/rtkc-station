@@ -288,6 +288,39 @@ class HorsLigne(unittest.TestCase):
         self.rien_telecharge()
 
 
+    def test_7_reprise_dossier_prive(self):
+        """Le dossier reste en 0700. L'importeur réel lit une copie éphémère sous rtkc."""
+        d = pathlib.Path("/home/essai-prive/rtkbase")
+        d.mkdir(mode=0o700, parents=True)
+        d.parent.chmod(0o700)
+        fichier = d / "settings.conf"
+        fichier.write_text("[main]\nposition='48.0 2.0 100.0'\ncom_port='ttyACM0'\n"
+                           "com_port_settings='115200:8:n:1'\nreceiver='u-blox_ZED-F9P'\n"
+                           "receiver_format='ubx'\nantenna_info='ADVNULLANTENNA'\n")
+        fichier.chmod(0o600)
+        self.assertNotEqual(subprocess.run(["runuser", "-u", "rtkc", "--", "test", "-r", fichier]).returncode, 0)
+        service = pathlib.Path("/tmp/services/str2str_tcp")
+        service.touch()
+        curl = pathlib.Path("/usr/local/bin/curl")
+        curl.write_text("#!/bin/sh\necho '{\"state\":\"receiving\"}'\n")
+        valide = fichier.read_bytes()
+        fichier.write_bytes(b"\xff")
+        p = installer("--replace-rtkbase", "--sans-pare-feu")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertTrue(service.is_file())
+        self.assertIn("reprise impossible", p.stderr)
+        fichier.write_bytes(valide)
+        self.assertFalse(list(pathlib.Path("/tmp").glob("reprise-rtkbase.*")))
+        p = installer("--replace-rtkbase", "--rtcm-ready", "all", "--sans-pare-feu")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(service.exists())
+        self.assertIn("ADVNULLANTENNA", (ETC / "station.toml").read_text())
+        self.assertEqual(fichier.read_bytes(), valide)
+        self.assertEqual(stat.S_IMODE(d.parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(fichier.stat().st_mode), 0o600)
+        self.assertFalse(list(pathlib.Path("/tmp").glob("reprise-rtkbase.*")))
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)

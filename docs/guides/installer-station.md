@@ -77,7 +77,8 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
 
 6. **Confirmez le pare-feu** : ouvrez une deuxième session SSH, puis répondez « o ». Sans réponse
-   en 2 minutes, il est retiré tout seul.
+   en 2 minutes, il est retiré tout seul. Si la connexion par nom est lente,
+   essayez `ssh -4` avec le même compte et le même nom pour utiliser IPv4.
 
 7. **Ouvrez la page** sur un appareil du même réseau de confiance, à `http://rtkc.local:8080`
    ou à l’adresse IP du Pi, port 8080. Si votre réseau donne des adresses IPv6 publiques,
@@ -158,10 +159,29 @@ sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase
 4. Si la Station ne reçoit pas le récepteur dans les 60 secondes, **retour automatique** à
    RTKBase.
 
-Retour à RTKBase à tout moment : `sudo bash install.sh --rollback`.
+Gardez les droits de votre dossier personnel. Le script peut lire le fichier même dans
+un dossier privé. Il en donne une copie temporaire au compte de la Station pour
+l’import, puis la retire. Si plusieurs fichiers existent, choisissez le bon en
+ajoutant `--settings "$HOME/rtkbase/settings.conf"` à la commande de reprise avec
+un installateur dont l’aide mentionne cette option. Le chemin doit mener à un fichier
+ordinaire de 4 Mio au plus, sans lien symbolique. Si vous avez des profils
+Septentrio, laissez-les dans le dossier `receiver_cfg` à côté du fichier, avec
+les mêmes limites. La copie de ces profils est aussi temporaire.
 
-Cette commande ne sert qu'une fois : relancée quand RTKBase est déjà remplacé, elle est refusée et
-rien ne change. Pour mettre à jour la Station, voir § 7.
+Pour rendre la main à RTKBase, utilisez la commande suivante avec le script de
+l’installation. Elle a besoin du relevé de services créé lors du remplacement.
+
+```bash
+sudo bash install.sh --rollback
+```
+
+Le retour retire les règles propres à la Station. Vérifiez la protection des services
+que vous remettez en route. Un pare-feu partagé avec un Hub est conservé.
+Pour passer de nouveau à la Station, utilisez `--replace-rtkbase`. Cette option
+est refusée si RTKBase est encore remplacé. Pour mettre la Station à jour, voir § 7.
+
+La reprise a été essayée avec des réglages et des services simulés. La compatibilité
+avec une installation complète de la dernière version de RTKBase reste à confirmer.
 
 Source : `docs/station/INSTALLATION.md` § 2.
 
@@ -193,8 +213,16 @@ Source : `docs/manuel/fr/manuel.md` § 2 (Pare-feu), `deploy/pare-feu/rtkc-pare-
 
 - Mise à jour : relancez `sudo bash install.sh --version <numéro>`, sans `--replace-rtkbase` ; la
   configuration est gardée. Le numéro n'est plus nécessaire quand une version définitive existe.
-- Désinstaller : `sudo bash install.sh --uninstall` (configuration gardée), ou
-  `--uninstall --purge` (tout effacé, après confirmation).
+- Pour revenir à une **version précédente de la Station**, récupérez le script de cette
+  version et lancez `sudo bash install.sh --version <ancienne>` en remplaçant
+  `<ancienne>` par son numéro. Vérifiez la version minimale acceptée par le script.
+  La commande `--rollback` est réservée à RTKBase.
+- Pour désinstaller la Station en gardant la configuration, lancez
+  `sudo bash install.sh --uninstall`. La désinstallation retire le pare-feu
+  propre à la Station. Contrôlez les autres services exposés sur la machine.
+  Ajoutez `--purge` pour effacer aussi la configuration et les données après
+  confirmation. Le compte `rtkc` et les dossiers de retour éventuels
+  `/var/lib/rtkc-station-reprise` et `/var/lib/rtkc-station-rtkbase` sont conservés.
 - Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`. La commande demande le
   nouveau mot de passe (réponse vide : elle en tire un et l'affiche une fois), l'enregistre sous le
   compte du service et relance la Station ; tous les appareils sont déconnectés. En conteneur :

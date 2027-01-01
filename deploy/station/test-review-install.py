@@ -229,6 +229,36 @@ runuser() {
             self.assertEqual(result.returncode,78)
             self.assertFalse((root/'calls').exists())
 
+    def test_rollback_sans_services_preserve_la_station(self):
+        source = (HERE / "install.sh").read_text()
+        debut = source.index("# --- Retour à RTKBase")
+        extrait = source[debut:source.index('if [ "$ACTION" = uninstall ]', debut)]
+        with tempfile.TemporaryDirectory() as d:
+            etat = Path(d) / "services.before"
+            for contenu in (None, "", "\n", "str2str_tcp\ninconnu\n", "str2str_tcp str2str_ntrip_A\n"):
+                with self.subTest(contenu=contenu):
+                    if contenu is not None:
+                        etat.write_text(contenu)
+                    actif = Path(d) / "actif"
+                    active = Path(d) / "active"
+                    for f in (actif, active):
+                        f.touch()
+                    prelude = r'''set -euo pipefail
+ACTION=rollback; STATE="$1/services.before"; RENDU="$1/rendu"
+RTKBASE_UNITS="str2str_tcp str2str_ntrip_A"
+say() { :; }
+warn() { echo "$*" >&2; }
+die() { warn "$*"; exit 1; }
+d="$1"
+systemctl() { rm -f "$d/actif" "$d/active"; }
+'''
+                    p = subprocess.run(["bash", "-c", prelude + extrait, "install.sh", d],
+                                       capture_output=True, text=True)
+                    self.assertTrue(actif.exists() and active.exists())
+                    self.assertFalse((Path(d) / "rendu").exists())
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn("--version", p.stderr)
+
     def test_root_snapshot_not_service_owned(self):
         source = (HERE / "install.sh").read_text()
         self.assertIn('STATE_DIR=/var/lib/rtkc-station-rtkbase', source)
