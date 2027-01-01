@@ -124,10 +124,10 @@ case "$ARCH" in
   aarch64) PROTECTION+=" -fstack-clash-protection -mbranch-protection=standard" ;;
   armv7) ;; # clang 18 ne propose pas ces deux options sur ARM 32 bits.
 esac
-LIEN="-static-pie -fuse-ld=lld -Wl,-z,relro,-z,now,-z,noexecstack"
+LIEN="-fuse-ld=lld -Wl,-z,relro,-z,now,-z,noexecstack"
 # Les bibliothèques statiques viennent de la racine Alpine, sans recompilation.
 # Les en-têtes fortify supplémentaires de musl ne font pas partie de cette racine.
-make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 EXTRA_CFLAGS="$PROTECTION" LDFLAGS="$LIEN" ST_VERSION="$ANNONCE" \
+make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 EXTRA_CFLAGS="$PROTECTION" LDFLAGS="-static-pie $LIEN" ST_VERSION="$ANNONCE" \
   "$B/rtkc-station"
 
 # 3. Paquet : programmes C + fichiers d'installation de deploy/station (inchangés).
@@ -154,7 +154,7 @@ COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
   echo "construit le : $(date -u '+%Y-%m-%d %H:%M UTC')"
   echo "cible : $TARGET (statique, musl)"
   echo "compilateur : $(clang-18 --version | head -n1) ; -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off $PROTECTION"
-  echo "édition de liens : $LIEN"
+  echo "édition de liens : -static-pie $LIEN"
   echo "racine : $IMAGE, miroir $MIROIR"
   echo "paquets Alpine :"
   sed 's/^/  /' "$RACINE/.paquets" 2>/dev/null || true
