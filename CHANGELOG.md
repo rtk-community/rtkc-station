@@ -4,6 +4,7 @@
 ## À venir
 
 - Récepteurs. Sur une Station neuve, la recherche de vitesse continue après des octets illisibles si la Station peut vérifier que le port est libre.
+- Publication. Un contrôle hebdomadaire compare les bibliothèques liées à la Station aux versions Alpine sur les trois architectures.
 
 ## 1.0.0-rc.3 — 2 janvier 2027
 
