@@ -410,7 +410,7 @@ AGENT_RUST, AGENT_C = '\r\nuser-agent: RtkcStation/0.1.0\r\n', '\r\nuser-agent: 
 
 
 def agent_http(nom, r, c, cmp=None):
-    """Écart voulu du programme unique (décision du 17/12/2026 : tout renommer) : l'agent HTTP des
+    """Écart voulu du programme unique (tout renommer) : l'agent HTTP des
     requêtes au hub est « RTKCStation/0.1.0 » en C, « RtkcStation/0.1.0 » dans le Rust. r, c :
     listes (chemin, requête) reçues par le faux hub. Vérifié (Rust : ancien agent exact, jamais le
     nouveau ; C : nouveau exact, jamais l'ancien ; autant de fois), puis les requêtes du Rust sont

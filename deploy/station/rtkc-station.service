@@ -16,7 +16,7 @@ Type=simple
 User=rtkc
 Group=rtkc
 # dialout : ports série des récepteurs ; systemd-journal : lecture seule du journal du service et
-# du noyau pour l'onglet Diagnostics (journaux, erreurs USB et disques), comme RTKBase.
+# du noyau pour l'onglet Diagnostics (journaux, erreurs USB et disques).
 SupplementaryGroups=dialout systemd-journal
 Environment=STATION_CONFIG=/etc/rtkc-station/station.toml
 Environment=RUST_LOG=info
@@ -30,7 +30,7 @@ ExecStartPre=-/usr/local/bin/@BIN@ --attendre-heure 90
 TimeoutStartSec=150
 Restart=always
 RestartSec=5
-# Chien de garde (audit concurrence, 6/11) : la station signale qu'elle vit à chaque pas de
+# Chien de garde : la station signale qu'elle vit à chaque pas de
 # surveillance (10 s) ; sans signe de vie pendant 2 min, systemd la relance. Le lanceur fait
 # « exec » : le binaire est le processus principal.
 WatchdogSec=120

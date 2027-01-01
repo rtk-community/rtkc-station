@@ -1,6 +1,4 @@
-//! Diagnostic de la station (11/11 ; le propriétaire : « il n'y a pas de diagnostic pour détecter
-//! des problèmes liés à un défaut de récepteur, de réseau, du micro-ordinateur, ni de journaux
-//! accessibles comme dans RTKBase »).
+//! Diagnostic de la station.
 //!
 //! Quatre volets, dans l'onglet Diagnostics, sous les diagnostics des agents :
 //!

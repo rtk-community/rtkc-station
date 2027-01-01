@@ -1,4 +1,4 @@
-//! Connexion à la station (décision du propriétaire, 11/11/2026, choix A) : un seul mot de passe,
+//! Connexion à la station : un seul mot de passe,
 //! haché dans `secrets/ui-password` (ou `[api] password_file`), demandé une fois ; le navigateur
 //! reçoit alors une session (`actionsession`) qui dure jusqu'à « Se déconnecter ». Plus de code
 //! d'action ni de code TOTP geste par geste. Toute modification exige d'être connecté ; sans mot

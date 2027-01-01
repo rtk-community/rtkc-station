@@ -588,7 +588,7 @@ mod tests {
     /// Un paquet en retard (encore valide) ne remplace jamais une correction plus récente.
     /// Une époque fausse, datée de deux jours plus tard, ne doit pas geler le satellite : avant,
     /// elle était mémorisée et toutes les corrections justes suivantes étaient ignorées comme
-    /// « plus anciennes », jusqu'à 3,5 jours (audit du 10/11).
+    /// « plus anciennes », jusqu'à 3,5 jours.
     #[test]
     fn epoque_du_futur_refusee() {
         let toe = Epoch::from_gps(2442, 302_400.0);

@@ -751,7 +751,7 @@ RtkcI18n.add('en', {
   [/^(\d+) clients au plus$/, "$1 clients at most"],
 ]);
 
-// Audit concurrence (6/11) : alertes envoyées, connexion, copies, envoi RINEX, filtres par caster.
+// Audit concurrence : alertes envoyées, connexion, copies, envoi RINEX, filtres par caster.
 RtkcI18n.add('en', {
 "Clé publique des mises à jour manuelles (facultatif)": "Public key for manual updates (optional)",
 "Clé publique de publication": "Release public key",
@@ -808,7 +808,7 @@ RtkcI18n.add('en', {
   [/^dernier envoi (.+) \(échec\)$/, "last sent $1 (failed)"],
 ]);
 
-// Aide du code d'action (7/11) et SNMP.
+// Aide du code d'action et SNMP.
 RtkcI18n.add('en', {
 "Clé publique des mises à jour manuelles (facultatif)": "Public key for manual updates (optional)",
 "Clé publique de publication": "Release public key",
@@ -846,7 +846,7 @@ RtkcI18n.add('en', {
   [/^Mettre à jour le système \((\d+)\)$/, "Update the system ($1)"],
 ]);
 
-// Périphériques USB (7/11).
+// Périphériques USB.
 RtkcI18n.add('en', {
 "Clé publique des mises à jour manuelles (facultatif)": "Public key for manual updates (optional)",
 "Clé publique de publication": "Release public key",
@@ -876,7 +876,7 @@ RtkcI18n.add('en', {
   [/^Aucun périphérique série USB \((.+) vide\)\.$/, "No USB serial device ($1 empty)."],
 ]);
 
-// Vue du ciel (7/11).
+// Vue du ciel.
 RtkcI18n.add('en', {
 "Clé publique des mises à jour manuelles (facultatif)": "Public key for manual updates (optional)",
 "Clé publique de publication": "Release public key",
@@ -1085,7 +1085,7 @@ RtkcI18n.add('en', {
   [/^Un fichier par jour sur le récepteur (\S+), pour les calculs de précision après coup\.$/, "One file per day on receiver $1, for precise post-processing."],
 ]);
 
-/* Onglets des récepteurs (11/11) */
+/* Onglets des récepteurs */
 RtkcI18n.add('en', {
   "Récepteur affiché": "Receiver shown",
   "sans observation": "no observation",
@@ -1093,7 +1093,7 @@ RtkcI18n.add('en', {
 }, [
 ]);
 
-/* Flux : comparaison, arrondis, disponibilité (11/11) */
+/* Flux : comparaison, arrondis, disponibilité */
 RtkcI18n.add('en', {
   "contrôle grossier, au mètre près (pas une mesure précise)": "coarse check, to the metre (not a precise measurement)",
   "Contrôle grossier, au mètre près : la station calcule seule sa position avec les mesures de code du récepteur et la compare à la position déclarée, pour repérer une erreur de saisie ou de repère. Ce n'est pas une mesure précise et rien n'est corrigé automatiquement.": "Coarse check, to the metre: the station computes its own position from the receiver's code measurements and compares it with the declared position, to catch a typing or reference-frame mistake. It is not a precise measurement and nothing is corrected automatically.",
@@ -1108,7 +1108,7 @@ RtkcI18n.add('en', {
   [/^(.+) : flux reçu ([\d,.]+) % du temps$/, "$1: stream received $2 % of the time"],
 ]);
 
-/* État : casters et autres sorties (11/11) */
+/* État : casters et autres sorties */
 RtkcI18n.add('en', {
   "3 · Caster et sorties": "3 · Caster and outputs",
   "Caster relié": "Caster connected",
@@ -1127,7 +1127,7 @@ RtkcI18n.add('en', {
   [/^(\d+) client\(s\) connecté\(s\)\.$/, "$1 client(s) connected."],
 ]);
 
-/* Connexion par mot de passe (11/11) */
+/* Connexion par mot de passe */
 RtkcI18n.add('en', {
   "Choisir le mot de passe de la station": "Choose the station password",
   "Se connecter à la station": "Sign in to the station",
@@ -1180,7 +1180,7 @@ RtkcI18n.add('en', {
   [/^connecté le (.+)$/, "signed in on $1"],
 ]);
 
-/* Récepteurs débranchés (11/11) */
+/* Récepteurs débranchés */
 RtkcI18n.add('en', {
   "afficher les récepteurs débranchés": "show unplugged receivers",
   "Récepteurs débranchés affichés": "Unplugged receivers shown",
@@ -1195,7 +1195,7 @@ RtkcI18n.add('en', {
   [/^(\d+) récepteurs débranchés masqués : (.+)$/, "$1 unplugged receivers hidden: $2"],
 ]);
 
-/* Position déclarée, rapport de calcul (11/11) */
+/* Position déclarée, rapport de calcul */
 RtkcI18n.add('en', {
   "Voir la position et ce qu'en dit le hub": "See the position and what the hub says",
   "Position de la base": "Base position",
@@ -1252,7 +1252,7 @@ RtkcI18n.add('en', {
   [/^Reprendre la position calculée par le hub \((.+)\)$/, "Take the position computed by the hub ($1)"],
 ]);
 
-/* Durée de service (11/11) */
+/* Durée de service */
 RtkcI18n.add('en', {
   "Programme en service depuis": "Program running for",
   "Dernier redémarrage": "Last restart",
@@ -1271,7 +1271,7 @@ RtkcI18n.add('en', {
   [/^mise à jour \((.+)\)$/, "update ($1)"],
 ]);
 
-/* Puissance de la machine (11/11) */
+/* Puissance de la machine */
 RtkcI18n.add('en', {
   "La machine suffit": "The machine is sufficient",
   "Puissance de la machine": "Machine capacity",
@@ -1288,7 +1288,7 @@ RtkcI18n.add('en', {
   [/^Machine trop juste pour le mode base SSR : (.+)$/, "Machine too small for the SSR base mode: $1"],
 ]);
 
-/* Onglets et sous-onglets (11/11) */
+/* Onglets et sous-onglets */
 RtkcI18n.add('en', {
   "Sorties": "Outputs",
   "Destination": "Destination",
@@ -1342,7 +1342,7 @@ RtkcI18n.add('en', {
   [/^Port : (.+)$/, "Port: $1"],
 ]);
 
-/* Appairage par un seul bouton (11/11) */
+/* Appairage par un seul bouton */
 RtkcI18n.add('en', {
   "Relié au hub": "Linked to the hub",
   "Appairage refusé": "Pairing refused",
@@ -1383,7 +1383,7 @@ RtkcI18n.add('en', {
   [/^Récepteur (\S+) : (.+)$/, "Receiver $1: $2"],
 ]);
 
-/* Appairage : adresse du hub demandée, erreurs en mots simples (11/11) */
+/* Appairage : adresse du hub demandée, erreurs en mots simples */
 RtkcI18n.add('en', {
   "Adresse du hub": "Hub address",
   "Hub injoignable": "Hub unreachable",
@@ -1480,7 +1480,7 @@ RtkcI18n.add('en', {
   [/^Le hub a refusé la demande \(erreur (\d+)\)\. Réessayer dans un moment ; si cela se répète, prévenir l'administrateur du hub\.$/, "The hub refused the request (error $1). Retry in a moment; if it happens again, tell the hub administrator."],
 ]);
 
-/* Habillage aligné sur le hub : états communs, mode SSR, configuration, position (11/11) */
+/* Habillage aligné sur le hub : états communs, mode SSR, configuration, position */
 RtkcI18n.add('en', {
   "Prérequis": "Prerequisites",
   "En service": "In service",
@@ -1554,7 +1554,7 @@ RtkcI18n.add('en', {
   [/^La station diffuse, mais : (.+)$/, "The station is broadcasting, but: $1"],
 ]);
 
-/* Journal des changements d'état (11/11) */
+/* Journal des changements d'état */
 RtkcI18n.add('en', {
   "Changements d'état": "State changes",
   "tout montrer": "show all",
@@ -1583,7 +1583,7 @@ RtkcI18n.add('en', {
   [/^prérequis tombé : (.+)$/, "prerequisite lost: $1"],
 ]);
 
-/* Calcul SSR régional du hub (11/11) */
+/* Calcul SSR régional du hub */
 RtkcI18n.add('en', {
   "Calcul SSR régional du hub": "Hub regional SSR computation",
   "En attente de la liaison au hub.": "Waiting for the hub link.",
@@ -1595,7 +1595,7 @@ RtkcI18n.add('en', {
   [/^Le hub écarte cette base du calcul régional : (.+)\.$/, "The hub leaves this base out of the regional computation: $1."],
 ]);
 
-/* Rôles du mode base SSR selon le récepteur (11/11) */
+/* Rôles du mode base SSR selon le récepteur */
 RtkcI18n.add('en', {
   "Récepteur pour le SSR": "Receiver for SSR",
   "Centipède refuse l'UM980 dans son VBS : cette base ne servira qu'en RTK direct. Un UM982 est conseillé pour A.": "Centipède refuses the UM980 in its VBS: this base will only serve direct RTK. A UM982 is recommended for A.",
@@ -1609,7 +1609,7 @@ RtkcI18n.add('en', {
   [/^(.+) passe du (\S+) au (\S+) : Centipède sera alimenté par (.+) \((\S+)\)\.$/, "$1 moves from $2 to $3: Centipède will be fed by $4 ($5)."],
 ]);
 
-/* Carte « SSR régional » simplifiée (11/11) */
+/* Carte « SSR régional » simplifiée */
 RtkcI18n.add('en', {
   "SSR régional": "Regional SSR",
   "Pas possible": "Not possible",
@@ -1657,7 +1657,7 @@ RtkcI18n.add('en', {
   [/^(.+) change de récepteur : du (\S+) au (\S+)\.$/, "$1 changes receiver: from $2 to $3."],
 ]);
 
-/* Calcul régional du hub, carte simplifiée (11/11) */
+/* Calcul régional du hub, carte simplifiée */
 RtkcI18n.add('en', {
   "Le hub ne dit pas encore s'il utilise ce flux pour le SSR régional.": "The hub does not say yet whether it uses this stream for the regional SSR.",
   "Mettre le hub à jour.": "Update the hub.",
@@ -1667,7 +1667,7 @@ RtkcI18n.add('en', {
   "La base n'est pas encore donnée au calcul régional.": "The base is not yet given to the regional computation.",
   "Elle le sera dès que le mode SSR est actif : la station le déclare au hub.": "It will be as soon as SSR mode is active: the station declares it to the hub.",
 });
-/* Système › Récepteurs, antenne annoncée (11/11) */
+/* Système › Récepteurs, antenne annoncée */
 RtkcI18n.add('en', {
   "Récepteurs de la station": "Station receivers",
   "Autres actions…": "Other actions…",
@@ -1684,7 +1684,7 @@ RtkcI18n.add('en', {
   [/^antenne déclarée dans Position et antenne \((.+)\)$/, "antenna declared in Position and antenna ($1)"],
 ]);
 
-/* Une page = un sujet (11/11) */
+/* Une page = un sujet */
 RtkcI18n.add('en', {
   "Les réglages de ce récepteur : où ses corrections partent, sa position et son antenne, son port.": "This receiver's settings: where its corrections go, its position and antenna, its port.",
   "La station elle-même : son nom, sa liaison au hub, les alertes envoyées et le mot de passe.": "The station itself: its name, its hub link, the alerts sent and the password.",

@@ -59,7 +59,7 @@ PORTS_RENDUS = set()
 def port_libre():
     """Port libre sur 127.0.0.1, jamais rendu deux fois dans un même banc : le noyau peut redonner
     un port qu'il vient de rendre, et deux ports égaux font refuser la configuration d'une station
-    (« port pris deux fois ») ou rendent vivant un port censé être mort (10/12/2026)."""
+    (« port pris deux fois ») ou rendent vivant un port censé être mort."""
     while True:
         s = socket.socket()
         s.bind(('127.0.0.1', 0))
@@ -483,7 +483,7 @@ def fichiers(d):
     return out
 
 
-# Nom du produit (décision du propriétaire du 17/12/2026 : tout renommer, anciens noms acceptés en
+# Nom du produit (tout renommer, anciens noms acceptés en
 # transition) : le programme unique C dit « RTKC » là où le Rust (oracle) dit « RTK Community », dans ces
 # octets seulement : agent NTRIP des requêtes (User-Agent des entrées, Source-Agent des sources NTRIP 1),
 # en-tête Server et table des sources

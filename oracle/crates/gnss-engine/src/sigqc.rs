@@ -41,7 +41,7 @@ pub struct SignalQc {
     epochs: Vec<f64>,
     obs_by_sat: HashMap<Sat, u32>,
     /// Dernier instant compté par satellite : une époque rendue en deux parties au même instant
-    /// (stations séparées, « more » à zéro trop tôt) ne compte qu'une fois (audit du 8/11).
+    /// (stations séparées, « more » à zéro trop tôt) ne compte qu'une fois.
     last_seen: HashMap<Sat, f64>,
     /// Canal GLONASS par satellite : fréquences FDMA des combinaisons (sans lui, multitrajet
     /// GLONASS en NaN).
@@ -291,7 +291,7 @@ mod tests {
     use crate::obs::{ObsSignal, SatObs};
     use crate::sat::{Signal, Sys};
 
-    /// Audit du 8/11 : une époque rendue en deux parties au même instant ne compte qu'une fois,
+    /// Une époque rendue en deux parties au même instant ne compte qu'une fois,
     /// et le multitrajet GLONASS (FDMA, canal connu) est un nombre, pas NaN.
     #[test]
     fn epoque_coupee_et_glonass() {

@@ -495,7 +495,7 @@ AGENT_RUST, AGENT_C = b'user-agent: RtkcStation/0.1.0', b'user-agent: RTKCStatio
 
 
 def agent_http(nom, x, y, cmp=None):
-    """Écart voulu du programme unique (décision du 17/12/2026 : tout renommer) : l'agent HTTP des
+    """Écart voulu du programme unique (tout renommer) : l'agent HTTP des
     requêtes vers le hub est « RTKCStation/0.1.0 » en C, « RtkcStation/0.1.0 » dans le Rust.
     x, y : (en-tête, corps) masqués. Seulement si l'en-tête du Rust porte l'ancien agent ; vérifié
     (Rust : une ligne de l'ancien agent, aucune du nouveau ; C : une du nouveau, aucune de l'ancien),

@@ -5,7 +5,7 @@
 // alert_card, journal, skyplot, bars, chart, chart_block, target), passés ensuite par les mêmes
 // règles que lui (inks : encre des mots d'état ; svgvars : couleurs des dessins dans « style »).
 //
-// Règle (décision D6 du 16/12/2026) : les textes et les valeurs sont ceux de la Station ; ce
+// Règle : les textes et les valeurs sont ceux de la Station ; ce
 // qu'elle ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7). Sources :
 //   /api/status (chaînes, entrées, sorties, ciel, débit), /api/vigie (identité, mode, matériel),
 //   /api/agents (alertes), /api/vigie/24h (dernières 24 heures par 5 min, disponibilité),

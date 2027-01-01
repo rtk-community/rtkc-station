@@ -1,5 +1,4 @@
-//! Alertes envoyées (`[notify]`, audit concurrence du 5/11) : ce que Trimble fait par courriel et
-//! Septentrio par SNMP, la station le fait vers le téléphone du propriétaire, sans serveur de
+//! Alertes envoyées (`[notify]`) : la station prévient le téléphone de son propriétaire, sans serveur de
 //! courriel : **ntfy** (sujet, jeton facultatif), **webhook** JSON (Home Assistant, n8n, Zabbix…)
 //! **Telegram** (robot) et **courriel** (SMTP de votre fournisseur ou relais local, ajouté le 6/11).
 //! Envoyé : levée, changement de niveau et résolution des alertes de

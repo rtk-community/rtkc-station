@@ -164,8 +164,7 @@ native, cette mise de côté se fait automatiquement.
 
 **Réglage manuel dans Système › Entretien**. Un ZED-F9P sorti de sa boîte peut n'émettre que du NMEA.
 Ajoutez-le dans Réglages › Station et ouvrez sa maintenance. Choisissez le
-modèle (u-blox F9P/X20P en données brutes, conseillé : la station convertit elle-même, comme
-RTKBase ; ou RTCM 3 natif pour u-blox, UM980/UM982, mosaic) et le port du récepteur où arrive le
+modèle (u-blox F9P/X20P en données brutes, conseillé : la station convertit elle-même ; ou RTCM 3 natif pour u-blox, UM980/UM982, mosaic) et le port du récepteur où arrive le
 câble (USB, UART1, UART2). « Voir ce qui sera envoyé » montre les commandes et, pour u-blox, les
 valeurs en vigueur relues (UBX-CFG-VALGET, lecture seule) à côté des valeurs voulues. Rien ne
 part sans la case « J'ai lu les commandes… » : envoi commande par commande avec accusé, arrêt au
