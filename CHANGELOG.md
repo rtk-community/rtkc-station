@@ -3,6 +3,8 @@
 
 ## À venir
 
+- **Diffusion et enregistrement RTCM.** Les sorties TCP et fichier conservent les références reçues juste avant la première observation de la même base et de la même connexion, même sans sortie NTRIP.
+
 ## 1.0.0-rc.3 — 2 janvier 2027
 
 Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la
