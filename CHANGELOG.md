@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Publication. Un contrôle hebdomadaire compare les bibliothèques liées à la Station aux versions Alpine sur les trois architectures.
+
 ## 1.0.0-rc.3 — 2 janvier 2027
 
 Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la
