@@ -222,6 +222,7 @@ static st_svc *calcul_nouveau(st_api *a)
     st_ds_printf(&d, "%s/position", mu_base(a));
     const st_svc_env env = {.diffusion = calcul_diffusion, .dossier_rinex = calcul_dossier_rinex, .ctx = a,
                             .programme = "/proc/self/exe", .pride_moteur = ST_PRIDE_MOTEUR, .pride_echange = ST_PRIDE_ECHANGE,
+                            .seuil_eprouve = ST_PRIDE_EPROUVE != 0,
                             .pride_sortie = ST_PRIDE_SORTIE, .occupe = calcul_veille_occupe};
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
     if (s && st_svc_possible(s)) {

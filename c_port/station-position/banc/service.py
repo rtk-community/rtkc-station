@@ -81,7 +81,7 @@ class Banc:
         self.p = None
         self.cas = 0
 
-    def monter(self, fichiers=True, pride=True, **scenario):
+    def monter(self, fichiers=True, pride=True, eprouve=False, **scenario):
         self.cas += 1
         d = self.d = os.path.join(self.r, f"cas{self.cas}")
         for n in ("rinex", "calcul", "moteur/bin", "echange", "sortie", "serveur/CODE"):
@@ -115,6 +115,8 @@ class Banc:
                                   # Un signal bloqué par la Station ne doit pas le rester chez ses processus.
                                   preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1}))
         self.dire(f"heure {ms(0, 12)}")
+        if eprouve:
+            self.dire("eprouve 1")
         self.dire("ouvrir")
 
     def journee(self, epoques=None):
@@ -236,9 +238,11 @@ def cas(b):
     q = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
     verifie(q["produits"] == "rapide" and q["voisine"] is False and q["jour"] == "2026-12-06", f"demande : {q}")
     verifie(os.listdir(os.path.join(b.d, "position/travail")) == [], "travail vidé après le contrôle")
-    # Ce qui partirait au hub (contrat 24).
+    # Ce qui partirait au hub (contrat 24) : seuil non éprouvé, les écarts sans « d'accord ».
     c = json.loads(b.dire("envoi"))
-    verifie(c and c["retained"] and c["pride"]["status"] == "agreed" and c["pride"]["reason"] is None and len(c["ecef_m"]) == 3
+    verifie(c and c["retained"] and c["pride"]["status"] == "not_checked" and c["pride"]["reason"] == "threshold_unproven"
+            and c["pride"]["horizontal_m"] == e["controle"]["plat_m"] and c["pride"]["up_m"] == e["controle"]["haut_m"]
+            and len(c["ecef_m"]) == 3
             and c["ref_frame"] == "ITRF2020" and c["observed_day"] == "2026-12-06" and 12 <= c["duration_h"] <= 24
             and c["products"] == "rapid" and c["antenna"]["radome"] == "NONE", f"envoi : {c}")
     b.demonter()
@@ -249,9 +253,19 @@ def cas(b):
     c = e["controle"]
     verifie(c["etat"] == "ecart" and c["plat_m"] > 0.04, f"désaccord : {c} {e['raison_pride']}")
     v = json.loads(b.dire("envoi"))
-    verifie(v and v["retained"] is False and v["ecef_m"] is None and v["sigma_enu_m"] is None and v["pride"]["status"] == "disagreed",
-            f"désaccord : non retenu, sans coordonnées : {v}")
+    verifie(v and v["retained"] is False and v["ecef_m"] is None and v["sigma_enu_m"] is None and v["pride"]["status"] == "not_checked"
+            and v["pride"]["reason"] == "threshold_unproven" and v["pride"]["horizontal_m"] > 0.04,
+            f"désaccord : non retenu, sans coordonnées, sans verdict au hub : {v}")
     b.demonter()
+
+    # Le jour où le seuil est éprouvé (interrupteur unique) : « agreed » et « disagreed » partent.
+    for ecart, statut in (((0.0, 0.0, 0.0), "agreed"), ((0.0, 0.05, 0.0), "disagreed")):
+        b.monter(eprouve=True)
+        b.calculer(lambda: b.pride_repond(ecart=ecart))
+        v = json.loads(b.dire("envoi"))
+        verifie(v and v["pride"]["status"] == statut and v["pride"]["reason"] is None and v["pride"]["horizontal_m"] is not None,
+                f"seuil éprouvé, {statut} : {v}")
+        b.demonter()
 
     # PRIDE en échec, puis absent, puis éteint : notre calcul reste, avec la raison.
     b.monter()
@@ -417,7 +431,8 @@ def surveillance(b, gardes, pleine=False):
             f"journée notée : {e}")
     verifie(not os.path.exists(extrait()), "extrait effacé après le calcul")
     c = json.loads(b.dire("veille_envoi"))
-    verifie(c and c["retained"] and c["products"] == "final" and c["observed_day"] == "2026-12-06" and c["pride"]["status"] == "agreed",
+    verifie(c and c["retained"] and c["products"] == "final" and c["observed_day"] == "2026-12-06" and c["pride"]["status"] == "not_checked"
+            and c["pride"]["reason"] == "threshold_unproven" and c["pride"]["horizontal_m"] is not None,
             f"journée signalée : {c}")
     vu = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
     verifie(vu["produits"] == "final", f"données définitives : {vu['produits']}")

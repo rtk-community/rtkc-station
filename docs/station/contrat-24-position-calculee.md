@@ -47,7 +47,7 @@ Portée `reference:declare`. En-tête `Idempotency-Key` (UUID) obligatoire. Corp
 | `observed_day`, `duration_h` | jour UTC ; 12 à 24 |
 | `products` | `rapid` ou `final` |
 | `verdict`, `reasons` | `ok` ou `confirm` (`refuse` seulement avec `retained=false`) ; codes de la règle |
-| `pride` | `status` : `agreed`, `not_checked` (avec `reason`), `disagreed` (`monitoring` seulement) |
+| `pride` | `status` : `agreed`, `not_checked` (avec `reason`), `disagreed` (`monitoring` seulement). Tant que le seuil du second calcul n'est pas éprouvé : `not_checked`, `reason` = `threshold_unproven`, `horizontal_m` et `up_m` gardés ; le hub dit « fait, sans avis » |
 | `antenna` | l'« empreinte » : si elle change, les contrôles et la suite précédents ne valent plus |
 | `from_broadcast` | `monitoring` : `{"horizontal_m","up_m"}`, écart à la position diffusée ; sinon `null` |
 | `series` | `monitoring` : `{"days","state"}` avec `state` = `not_enough`, `stable` ou `moved_suspected` ; sinon `null` |
@@ -83,6 +83,10 @@ Portée `status:read`. Le dernier `applied` de la base. **Aucune coordonnée.**
 éprouvés. La Station traite toute valeur de `check` qu'elle ne connaît pas comme « pas de verdict », sans
 erreur.
 `reason` (avec `not_checkable`) : `no_neighbour`, `neighbour_unverified`, `frame_unsupported`, `too_far`.
+Le contrôle a lieu 10 minutes après l'envoi au plus tôt, par tours : le moins récemment essayé d'abord, 50 par
+tour au plus. `frame_unsupported` : repère non convertible, ou point de référence de la base autre que l'ARP. La réponse porte aussi l'enveloppe des stations
+(document 4). Le fichier de seuils est donné au hub par `MH_SEUILS_SURVEILLANCE` (chemin absolu).
+
 `reference_mismatch` : 10 minutes après l'envoi, la 1005 reçue diffère de plus de 1 cm de la position
 envoyée. Rien reçu : `{"check": null}`.
 
@@ -97,12 +101,19 @@ envoyée. Rien reçu : `{"check": null}`.
    sans doubler une alerte ouverte par le réseau : **une seule alerte pour un même mouvement**, qu'il vienne
    de la Station ou des voisines. Un changement déclaré (`watch:declared`) la remplace. Entre 30 et 100 km,
    le hub ne désigne aucune base (protocole de la surveillance : classe non prouvée).
-5. `verdict=confirm` et ses raisons sont montrés. `pride.status=not_checked` aussi, tel quel.
+5. `verdict=confirm` et ses raisons sont montrés. `pride.status=not_checked` aussi (`threshold_unproven` : « fait, sans avis »).
 6. Les seuils d'accord du hub sont fixés par le protocole (à part de ceux de PRIDE), dans un fichier de
    seuils. `agrees` et `disagrees` demandent `eprouve: true` ; l'orange venant de `moved_suspected` demande
    `mouvement_eprouve: true`. Fichier absent, illisible ou incomplet : rien n'est éprouvé. D'ici là le hub
-   montre les écarts sans dire « d'accord » et n'ouvre aucune alerte. `moved_suspected` ne change jamais
+   montre les écarts sans dire « d'accord » et n'ouvre aucune alerte ; la suite de la surveillance est
+   montrée sans avis (« 7 jours suivis, sans avis ») tant que `mouvement_eprouve` est faux. `moved_suspected` ne change jamais
    l'état d'une base : ni quarantaine, ni retrait de NEAR, ni retour automatique.
+7. Limites de la mesure entre bases, à traiter par le protocole **avant tout verdict sur la hauteur** :
+   le calcul d'une ligne de base n'applique l'étalonnage des antennes (centre de phase) que si **les deux**
+   antennes sont connues et présentes dans l'ANTEX. Sinon rien n'est corrigé, et l'écart en hauteur entre
+   deux modèles peut atteindre plusieurs centimètres sans erreur de position ; de même quand le point d'une
+   des deux bases n'est pas connu (hauteur ou centre de phase L1 manquant). La position envoyée est à
+   l'ARP : une base dont le point de référence n'est pas l'ARP est `not_checkable`, `frame_unsupported`.
 
 ## Côté Station
 

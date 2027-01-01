@@ -23,6 +23,10 @@ struct event_base;
 #ifndef ST_LEVE_NIVEAU
 #define ST_LEVE_NIVEAU 3
 #endif
+/* Interrupteur unique : passe à 1 le jour où l'épreuve du seuil PRIDE est réussie. */
+#ifndef ST_PRIDE_EPROUVE
+#define ST_PRIDE_EPROUVE 0
+#endif
 
 /* Ce que la Station dit de sa diffusion, maintenant. */
 typedef struct {
@@ -37,6 +41,9 @@ typedef struct {
     void *ctx;
     const char *programme;                 /* celui qu'on relance pour le calcul */
     const char *pride_moteur, *pride_echange, *pride_sortie;
+    /* Seuil d'accord avec PRIDE éprouvé (ST_PRIDE_EPROUVE dans le produit). Sinon le hub reçoit les écarts
+     * mesurés sans « d'accord » ni « pas d'accord » (contrat 24). */
+    bool seuil_eprouve;
     /* Essais seulement : adresses et certificat des téléchargements (voir st_prod_essai). */
     const st_prod_essai *produits;
     /* Un autre calcul de la Station est-il en train de télécharger ou de calculer ? nul : jamais. */

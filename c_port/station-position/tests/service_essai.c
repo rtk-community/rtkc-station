@@ -98,7 +98,7 @@ int main(int argc, char **argv)
     void *ca = st_netc_ca_new(pem, n, &certs);
     essai e = {.rinex = argv[2]};
     const st_prod_essai p = {.code = argv[3], .table = argv[4], .tls_ctx = ca, .debit = 50u << 20};
-    const st_svc_env env = {.diffusion = diffusion, .dossier_rinex = dossier_rinex, .ctx = &e, .programme = argv[6],
+    st_svc_env env = {.diffusion = diffusion, .dossier_rinex = dossier_rinex, .ctx = &e, .programme = argv[6],
                             .pride_moteur = argv[7], .pride_echange = argv[8], .pride_sortie = argv[9], .produits = &p,
                             .maintenant = heure, .tic_ms = 3600000};
     struct event_base *b = event_base_new();
@@ -158,6 +158,8 @@ int main(int argc, char **argv)
             st_svc_arreter(s);
         } else if (s && !strcmp(mot, "pride") && sscanf(ligne, "%*s %lld", &v) == 1) {
             printf("pride %d\n", (int)st_svc_pride_regler(s, v != 0));
+        } else if (!strcmp(mot, "eprouve") && sscanf(ligne, "%*s %lld", &v) == 1) {
+            env.seuil_eprouve = v != 0; /* avant « ouvrir » */
         } else if (s && !strcmp(mot, "tic")) {
             st_svc_tic(s);
             vivre(b, 150);

@@ -933,8 +933,11 @@ sj *st_svc_envoi(const st_svc *s, bool final)
     sj *o = sj_obj(), *pride = sj_obj(), *ant = sj_obj(), *pos = retenu ? sj_arr() : sj_null(), *ec = retenu ? sj_arr() : sj_null();
     bool ok = o && pride && ant && pos && ec;
     for (size_t k = 0; ok && retenu && k < 3; k++) ok = sj_push(pos, sj_f64(xyz[k])) && sj_push(ec, sj_f64(sigma[k]));
-    ok = ok && sj_set(pride, "status", sj_str(accord ? "agreed" : desaccord ? "disagreed" : "not_checked")) &&
-         sj_set(pride, "reason", accord || desaccord ? sj_null() : sj_str(pourquoi)) &&
+    /* Seuil non éprouvé : les écarts partent, pas de verdict. La position d'un calcul en désaccord reste
+     * retenue sur la Station (« retained » faux) : cela ne dépend pas de ce qui est dit au hub. */
+    bool juge = s->env.seuil_eprouve;
+    ok = ok && sj_set(pride, "status", sj_str(juge && accord ? "agreed" : juge && desaccord ? "disagreed" : "not_checked")) &&
+         sj_set(pride, "reason", !(accord || desaccord) ? sj_str(pourquoi) : juge ? sj_null() : sj_str("threshold_unproven")) &&
          sj_set(pride, "horizontal_m", accord || desaccord ? sj_f64(c->plat_m) : sj_null()) &&
          sj_set(pride, "up_m", accord || desaccord ? sj_f64(c->haut_m) : sj_null()) &&
          sj_set(ant, "igs_type", sj_str(e->saisie.antenne)) && sj_set(ant, "radome", sj_str(e->saisie.radome[0] ? e->saisie.radome : "NONE")) &&
