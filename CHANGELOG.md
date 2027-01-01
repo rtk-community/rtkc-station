@@ -3,6 +3,11 @@
 
 ## À venir
 
+## 1.0.0-rc.3 — 2 janvier 2027
+
+Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la
+1.0.0-rc.2 sont dans les [notes de version](docs/notes-de-version/1.0.0-rc.3.md).
+
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
