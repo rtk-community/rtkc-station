@@ -1058,8 +1058,12 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
                                p->n_keep);
     for (size_t i = 0; !r->herite && i < p->n_outputs; i++) {
         const st_output *o = p->outputs + i;
-        if ((o->kind == ST_OUT_NTRIP || o->kind == ST_OUT_NTRIP_CASTER) && st_output_enabled(o)) {
+        /* Avant le premier MSM, aucune entrée n'est encore sélectionnée. L'enregistrement
+         * RTCM et la diffusion TCP ont besoin des mêmes références initiales que NTRIP. */
+        if (st_output_enabled(o) && (o->kind == ST_OUT_NTRIP || o->kind == ST_OUT_NTRIP_CASTER ||
+                                     o->kind == ST_OUT_TCP_SERVER || o->kind == ST_OUT_FILE)) {
             r->early = calloc(p->n_inputs, ST_REFERENCES * sizeof *r->early);
+            if (!r->early) goto fail;
             break;
         }
     }
