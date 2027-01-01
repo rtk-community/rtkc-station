@@ -19,19 +19,18 @@
 struct event_base;
 
 /* Niveau de promesse (protocole du levé, § 9) : 3, résultat à lire seulement, aucun bouton et aucune
- * application par l'API ; 2, applicable au clic. Seul un commit qui cite les résultats de l'épreuve le change. */
+ * application par l'API ; 2, applicable au clic. Seul un commit qui cite les résultats de l'épreuve du levé le
+ * change : elle n'a pas encore eu lieu. */
 #ifndef ST_LEVE_NIVEAU
-#define ST_LEVE_NIVEAU 2
+#define ST_LEVE_NIVEAU 3
 #endif
-/* Interrupteur unique. À 1 : épreuve du seuil PRIDE réussie (docs/pride/epreuve-seuil.md, 10 mm à plat et
- * 20 mm en hauteur). */
+/* Accord avec PRIDE jugé. À 1 : épreuve du seuil réussie (docs/pride/epreuve-seuil.md, 10 mm à plat et 20 mm
+ * en hauteur). */
 #ifndef ST_PRIDE_EPROUVE
 #define ST_PRIDE_EPROUVE 1
 #endif
-/* Les deux vont ensemble : le niveau 2 écrit « Vérifiée par PRIDE », ce que seul un seuil éprouvé permet ; et un
- * seuil éprouvé dit « d'accord » au hub, ce que la page doit dire aussi. */
-static_assert((ST_LEVE_NIVEAU <= 2) == (ST_PRIDE_EPROUVE != 0),
-              "deux interrupteurs à basculer ensemble : ST_LEVE_NIVEAU et ST_PRIDE_EPROUVE");
+/* Le niveau 2 écrit « Vérifiée par PRIDE » : seul un seuil éprouvé le permet. */
+static_assert(ST_LEVE_NIVEAU > 2 || ST_PRIDE_EPROUVE != 0, "niveau 2 sans seuil éprouvé : ST_PRIDE_EPROUVE d'abord");
 
 /* Ce que la Station dit de sa diffusion, maintenant. */
 typedef struct {

@@ -58,7 +58,7 @@ de `station.toml` est acceptée et sans effet.
   plus comme avant.
 - **Position de la base** : dans Réglages, la Station la calcule avec une journée de mesures ; un
   [second calcul facultatif](docs/guides/second-calcul-pride.md) par PRIDE PPP-AR peut la vérifier.
-  L'appliquer demande un clic. Non essayé sur un vrai Raspberry Pi.
+  Le calcul est à l'essai : son résultat est à lire seulement. Non essayé sur un vrai Raspberry Pi.
 - Page web en français ou en anglais.
 
 ## Récepteurs : ce qui est pris en charge

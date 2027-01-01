@@ -71,6 +71,14 @@ async function verifier(nav, lg, largeur) {
     assert.ok(!(await p.locator(`[data-lang="${lg}"] main`).innerText()).includes(t.verifiee), `${lg} : pas de « vérifiée »`);
   }
 
+  // Niveau 3 (celui qu'on publie) : « d'accord » avec la limite, sans bouton.
+  voulu = fiche({ niveau: 3 });
+  await p.goto(base + '/vigie/reglages.html');
+  await p.locator(`[data-lang="${lg}"] main`).getByText(t.limite).first().waitFor();
+  texte = (await p.locator(`[data-lang="${lg}"] main`).innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.match(texte, t.accord, `${lg} : niveau 3, PRIDE d'accord`);
+  assert.ok(!texte.includes(t.appliquer), `${lg} : niveau 3, aucun bouton « appliquer »`);
+
   texte = await montrer(envoyee(MESURE));
   assert.ok(!texte.includes(t.verifiee), `${lg} : jamais « vérifiée » sans la limite à côté`);
   const ligne = texte.split('\n').filter((l) => l.includes(t.comparaison));
