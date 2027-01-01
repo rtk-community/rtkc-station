@@ -41,7 +41,7 @@ EHDRS   := $(HDRS) $(wildcard include/gnss_engine/*.h include/ge_test/*.h engine
 .PHONY: all test check-igs-ssr normes asan valgrind fuzz clean
 
 all: station station-reseau station-rinex station-chaines station-diag station-miseenroute \
-     station-appairage station-cli station-majour station-antennes station-osnma
+     station-appairage station-cli station-majour station-antennes station-osnma station-pride station-position
 
 $(BUILD)/obj/%.o: src/%.c $(HDRS)
 	@mkdir -p $(dir $@)
@@ -111,5 +111,7 @@ include station-cli/cli.mk
 include station-majour/majour.mk
 include station-antennes/antennes.mk
 include station-osnma/osnma.mk
+include station-pride/pride.mk
+include station-position/position.mk
 
 include $(sort $(wildcard station/controle/*.mk))

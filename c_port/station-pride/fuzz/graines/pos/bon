@@ -1,0 +1,21 @@
+base                                                        STATION
+Static      10.000000                                       POS MODE/PRIORI (meter)
+2026 12  6  0  0  0.00                                      OBS FIRST EPOCH
+2026 12  6  1 59 30.00                                      OBS LAST EPOCH
+   30.00                                                    OBS INTERVAL (sec)
+COD0OPSFIN_20263400000_01D_05M_ORB.SP3                      SAT ORBIT
+COD0OPSFIN_20263400000_01D_30S_CLK.CLK                      SAT CLOCK
+COD0OPSFIN_20263400000_01D_01D_OSB.BIA                      SAT BIAS
+COD0OPSFIN_20263400000_01D_01D_ERP.ERP                      EARTH ROTATION PARAMETERS
+TRM57971.00     NONE                                        SITE ANTENNA TYPE
+        0.0000        0.0000        2.0431                  SITE ANTENNA E/N/H (meter)
+G  L1  1      0.32      0.77     64.24                      SITE ANTENNA PCO E/N/H (millimeter)
+G  L2  2      1.10     -0.12     58.27                      SITE ANTENNA PCO E/N/H (millimeter)
+E  E1  1      0.32      0.77     64.24                      SITE ANTENNA PCO E/N/H (millimeter)
+E  E5a 5      0.22      0.08     59.66                      SITE ANTENNA PCO E/N/H (millimeter)
+IGS20_2447                                                  TABLE ANTEX
+SOLID  POLE OCEAN(Scherneck)                                TIDES
+YES  GPS    10  GAL     8  BDS2    0                        AMB FIXING
+                                                            END OF HEADER
+*Name Mjd X Y Z
+ base  61380.0415 4231162.77900 -332746.92300 4745130.68100  1E-8 1E-9 1E-8 1E-9 1E-8 1E-9  1.8E+00 4000

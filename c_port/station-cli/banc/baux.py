@@ -15,9 +15,13 @@ import shlex
 import shutil
 import signal
 import socket
+import runpy
 import subprocess
 import sys
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 RUST = sys.argv[1]
 CDIR = sys.argv[2]
@@ -148,14 +152,6 @@ def libre(p):
             return True
         except OSError:
             return False
-
-
-def port_libre():
-    t = socket.socket()
-    t.bind(('127.0.0.1', 0))
-    p = t.getsockname()[1]
-    t.close()
-    return p
 
 
 def en_marche(nom, ids):

@@ -8,10 +8,14 @@ from pathlib import Path
 import select
 import shlex
 import socket
+import runpy
 import subprocess
 import sys
 import tempfile
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 LOCAL = "127.0.0.1"
 ROUTE = "/api/setup/test-caster"
@@ -72,7 +76,7 @@ def controles(racine, port):
     mdp = racine / "secrets/ui-password"
     initial = (config.stat().st_mtime_ns, config.read_bytes())
     with socket.socket() as s:
-        s.bind((LOCAL, 0))
+        s.bind((LOCAL, port_libre()))
         s.listen(2)
         s.settimeout(5)
         donnees = dict(host=LOCAL, port=s.getsockname()[1], mountpoint=" MP1 ", password=MOT)
@@ -137,9 +141,7 @@ def controles(racine, port):
 
 
 def essai(dossier):
-    with socket.socket() as libre:
-        libre.bind((LOCAL, 0))
-        port = libre.getsockname()[1]
+    port = port_libre()
     chemins = {k: v for k, v in os.environ.items() if not k.startswith(("STATION_", "RTKC_", "RUST_"))}
     vide = dossier / "vide"
     vide.mkdir()

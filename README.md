@@ -56,6 +56,9 @@ de `station.toml` est acceptée et sans effet.
   venues du hub sont signées (Ed25519), éteintes tant que vous ne les autorisez pas, et la Station
   revient d'elle-même à l'ancienne version si la nouvelle démarre mal ou si la base ne diffuse
   plus comme avant.
+- **En ligne de commande seulement** (pas encore dans la page) : calcule la position de la base sur une
+  journée de mesures ; un [second calcul facultatif](docs/guides/second-calcul-pride.md) par PRIDE PPP-AR
+  peut la vérifier. Rien n'est appliqué ni envoyé.
 - Page web en français ou en anglais.
 
 ## Récepteurs : ce qui est pris en charge

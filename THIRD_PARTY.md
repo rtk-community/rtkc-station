@@ -15,7 +15,7 @@ pas ici : ils ont leur fiche dans [`tiers/`](tiers/LISEZMOI.md).
 Le paquet (`c_port/station-paquet/construire.sh`) lie ces bibliothèques **en statique** : elles
 sont donc **dans** les programmes `rtkc-station` et `rtkc-station-master` livrés. Elles
 viennent des paquets `musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static
-zlib-dev zlib-static linux-headers` d'**Alpine 3.22** (dépôt `main`),
+zlib-dev zlib-static jansson-dev jansson-static linux-headers` d'**Alpine 3.22** (dépôt `main`),
 posés par `apk` dans une image `alpine:3.22` épinglée par son empreinte
 (`sha256:49340b34…e898f`).
 
@@ -25,6 +25,7 @@ posés par `apk` dans une image `alpine:3.22` épinglée par son empreinte
 | libevent | https://libevent.org, paquets Alpine `libevent-dev`, `libevent-static` | 2.1.13 | BSD-3-Clause | `licences/libevent.txt` |
 | OpenSSL | https://openssl.org, paquets Alpine `openssl-dev`, `openssl-libs-static` | 3.5.10 | Apache-2.0 | `licences/openssl.txt` (OpenSSL 3.5.10 n'a pas de fichier `NOTICE`) |
 | zlib | https://zlib.net, paquets Alpine `zlib-dev`, `zlib-static` | 1.4 | Zlib | `licences/zlib.txt` |
+| Jansson (calcul de position, sources communes avec le hub) | https://github.com/akheron/jansson, paquets Alpine `jansson-dev`, `jansson-static` | 2.14.1 | MIT ; licence de Lucent Technologies pour la conversion des nombres (`src/dtoa.c`) | `licences/jansson.txt` (les deux textes) |
 | bibliothèque d'exécution de GCC (`libgcc` et ses fichiers de démarrage) | paquet Alpine `gcc` | 14.2.0 | GPL-3.0-or-later avec l'exception GCC Runtime Library 3.1 | `licences/libgcc-GPL-3.0.txt`, `licences/libgcc-exception-3.1.txt` : `clang-18` la prend dans la racine Alpine pour tout programme statique |
 | en-têtes du noyau Linux | paquet Alpine `linux-headers` | **inconnue dans le dépôt** | GPL-2.0-only WITH Linux-syscall-note | en-têtes seulement, à la compilation : rien de lié |
 
@@ -52,6 +53,7 @@ Pour construire et essayer sur un PC (Ubuntu 24.04), les mêmes bibliothèques v
 | `c_port/station/src/st_toml.c`, `st_tedit.c` et `c_port/station-cli/src/st_cfgtoml.c` : lecture et écriture de `station.toml` sans perdre les commentaires, **portées**. **Dans le programme livré** | toml-rs, https://github.com/toml-rs/toml : `toml_parser`, `toml`, `toml_datetime`, `toml_edit`, `toml_writer` | 1.1.5, 1.2.1, 1.1.3, 0.25.19, 1.2.0 | MIT OR Apache-2.0, pris sous MIT (« Copyright (c) Individual contributors ») : [`toml.txt`](c_port/station-paquet/licences/toml.txt) | notre propre lecteur TOML |
 | `c_port/station/src/st_url.c` : analyse des adresses et des noms de domaine avec accents, **portée** de `parser.rs`, `host.rs`, `uts46.rs` et `punycode.rs`. **Dans le programme livré** | rust-url, https://github.com/servo/rust-url : `url`, `idna` | 2.5.8 ; 1.1.0 | MIT OR Apache-2.0, pris sous MIT (« Copyright (c) 2013-2025 The rust-url developers ») : [`url.txt`](c_port/station-paquet/licences/url.txt) | notre propre lecteur, d'après la norme WHATWG et l'UTS 46 |
 | `c_port/station/src/st_keyrot.c` (`st_chrono_parse_utc`), `st_correction.c` (`st_parse_rfc3339`) et `c_port/station-diag/src/st_diag_kernel.c` : lecture des dates, mêmes règles et mêmes textes d'erreur que chrono. **Dans le programme livré** | chrono, https://github.com/chronotope/chrono | 0.4.45 | MIT OR Apache-2.0, pris sous MIT (« Copyright (c) 2014, Kang Seonghoon. ») : [`chrono.txt`](c_port/station-paquet/licences/chrono.txt) | notre propre lecteur de dates RFC 3339 |
+| `c_port/leve/chrono.c` (copie octet pour octet du hub) : dates, reprises de `format/` de chrono. **Dans le programme livré** | chrono, https://github.com/chronotope/chrono | 0.4.45 | MIT OR Apache-2.0, pris sous MIT (« Copyright (c) 2014--2026, Kang Seonghoon and contributors ») : [`chrono.txt`](c_port/station-paquet/licences/chrono.txt) | notre propre lecteur de dates. Fichier commun : se corrige dans le dépôt du hub |
 | `c_port/station-reseau/src/st_mail.c` : courriel des alertes. Pliage des en-têtes (`ew_*`) **porté** d'email-encoding ; lecture des adresses et des réponses SMTP d'après lettre et email_address ; quoted-printable (`qp_*`) d'après quoted_printable. **Dans le programme livré** | https://github.com/lettre/lettre, https://github.com/lettre/email-encoding, https://crates.io/crates/email_address, https://crates.io/crates/quoted_printable | lettre 0.11.24 et 0.11.26 ; email-encoding 0.4.3 et 0.4.4 ; email_address 0.2.9 ; quoted_printable 0.5.2 | MIT ([`lettre.txt`](c_port/station-paquet/licences/lettre.txt), [`email_address.txt`](c_port/station-paquet/licences/email_address.txt)) ; MIT OR Apache-2.0, pris sous MIT ([`email-encoding.txt`](c_port/station-paquet/licences/email-encoding.txt)) ; 0BSD (quoted_printable, aucun avis exigé) | notre propre écriture, d'après les RFC 2045, 2047, 5321 et 5322 |
 | `c_port/station/src/st_idna_tables.h`, `st_unicode_tables.h` et `c_port/station-diag/src/st_casse_tables.h` : **tables de données** Unicode, produites par nos oracles. **Dans le programme livré** | Unicode, https://www.unicode.org, par ICU4X (`idna_adapter`) et par la bibliothèque standard de Rust | idna_adapter 1.2.2 et ICU4X 2.4.0 ; Rust : version de l'oracle | Unicode-3.0 : [`unicode.txt`](c_port/station-paquet/licences/unicode.txt) | tables tirées directement des fichiers d'Unicode |
 | `c_port/vigie/polices/` (cinq polices, empreintes dans son `README.md`) et `oracle/crates/charte/polices/` (la première seulement) : fichiers d'origine, **non modifiés**. **Dans le programme livré**, qui les envoie au navigateur | Bricolage Grotesque, https://github.com/ateliertriay/bricolage ; IBM Plex Sans et IBM Plex Mono (IBM) ; copiés de Google Fonts, https://github.com/google/fonts | branche `main` du 06/12/2026 | SIL Open Font License 1.1, textes à côté des polices et envoyés avec elles (`OFL-BricolageGrotesque.txt`, `OFL-IBMPlex.txt`), relus identiques à l'origine le 29/12/2026. Nom réservé « Plex » : une version modifiée devrait changer de nom | rien : polices de caractères, pas du code |
@@ -141,3 +143,13 @@ les fichiers livrés. Leurs textes sont dans chaque programme, au lien « Licenc
 | mingw-w64 (démarrage et bibliothèque C) | Windows | 13.0, copie fournie par Zig | ZPL-2.1, et parties BSD ou du domaine public | [`mingw-w64.txt`](c_port/trouver-station/licences/mingw-w64.txt) |
 
 Windows et macOS fournissent eux-mêmes leurs bibliothèques système : elles ne sont pas livrées.
+
+## 7. Programme extérieur, jamais distribué (facultatif)
+
+Rien de ce programme n'est dans le dépôt, les paquets ou les images. À la demande de la personne qui administre la Station,
+`deploy/station/rtkc-pride` le prend chez son éditeur, le construit sur sa machine et l'installe dans
+`/opt/pride-pppar`. La Station le lance comme un programme à part ([guide](docs/guides/second-calcul-pride.md)).
+
+| Composant | Origine | Version | Licence | Remarques |
+| --- | --- | --- | --- | --- |
+| PRIDE PPP-AR (PrideLab, université de Wuhan) | https://github.com/PrideLab/pride-pppar | 3.3.0, commit `4eadc6900a7ae6f2cf2026879892399c939b0f64` | GPL-3.0 (`LICENSE.txt`, laissé dans le dossier) | quelques fichiers n'ont pas de licence écrite. Neuf fichiers de `src/otl/` interdisent la copie sans accord écrit : ce dossier n'est ni téléchargé ni construit |

@@ -31,7 +31,7 @@
 # publié de la Station ; il contient : programmes
 # statiques (musl), sans bibliothèque à installer sur la machine. Compilation croisée par
 # clang 18 (-std=c23 -Wall -Wextra -Wpedantic -Werror, comme `make normes`) contre une racine
-# Alpine 3.22 de l'architecture visée (musl, libevent, OpenSSL, zlib en .a), posée par
+# Alpine 3.22 de l'architecture visée (musl, libevent, OpenSSL, zlib, Jansson en .a), posée par
 # apk dans un conteneur Alpine épinglé par son empreinte : aucun programme de l'architecture
 # visée n'est exécuté pendant la construction. Les versions des paquets Alpine utilisés sont
 # écrites dans CONSTRUCTION, avec le commit. Les licences des bibliothèques
@@ -87,8 +87,9 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 TRAVAIL="${CONSTRUCTION_DIR:-$OUT/.construction-$ARCH}"
 RACINE="${RACINE:-$TRAVAIL/racine}"
-# (Jansson n'est plus lié depuis le 16/12/2026 : aucune source de la Station ne l'appelle.)
-PAQUETS="musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static zlib-dev zlib-static linux-headers"
+# Jansson : pour les sources du levé partagées avec le hub (c_port/leve). Il n'est lié que si elles sont là
+# (station-reseau/reseau.mk) ; le reste de la Station garde st_json.h.
+PAQUETS="musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static zlib-dev zlib-static jansson-dev jansson-static linux-headers"
 
 for outil in docker clang-18 ld.lld llvm-strip-18 python3 make sha256sum strings; do
   command -v "$outil" >/dev/null || { echo "outil absent : $outil" >&2; exit 1; }
@@ -130,7 +131,7 @@ file "$OUT/$D/rtkc-station" | grep -q "statically linked" || { echo "rtkc-statio
 cp -- "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master"
 cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Master différente" >&2; exit 1; }
 cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
-   "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" \
+   "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" "$DEPOT/deploy/station/rtkc-pride" \
    "$DEPOT/deploy/station/station.example.toml" "$DEPOT/deploy/pare-feu/rtkc-pare-feu" \
    "$DEPOT/LICENSE" "$OUT/$D/"
 mkdir "$OUT/$D/licences"

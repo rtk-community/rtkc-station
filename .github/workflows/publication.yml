@@ -230,7 +230,7 @@ jobs:
           tar -xzf "paquets/$ARCH/$nom.tar.gz" -C "$RUNNER_TEMP/relu"
           cd "$RUNNER_TEMP/relu"
           ls -1 "$nom" | LC_ALL=C sort > contenu.txt
-          printf '%s\n' CONSTRUCTION LICENSE install.sh licences mettre-a-jour.sh rtkc-station \
+          printf '%s\n' CONSTRUCTION LICENSE install.sh licences mettre-a-jour.sh rtkc-pride rtkc-station \
             rtkc-pare-feu rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
             | LC_ALL=C sort | diff - contenu.txt
           # Le texte de licence de chaque bibliothèque liée, de la version liée : rien ne manque.

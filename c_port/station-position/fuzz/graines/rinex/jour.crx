@@ -1,0 +1,21 @@
+3.0                 COMPACT RINEX FORMAT                    CRINEX VERS   / TYPE
+essai                                   26-Dec-26 00:00     CRINEX PROG / DATE
+     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE
+G    2 C1C L1C                                              SYS / # / OBS TYPES
+                                                            END OF HEADER
+> 2026 12 26  0  0  0.0000000  0  2      G01G02
+
+3&22000000000 3&110000000000 &&&&
+3&23000000000 3&120000000000 &&&&
+                   1
+
+1000 1000
+1000 1000
+                   2
+
+0 0
+0 0
+                   3
+
+0 0
+0 0

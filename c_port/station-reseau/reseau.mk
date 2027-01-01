@@ -33,9 +33,10 @@ SRTOBJS   := $(patsubst station-reseau/tests/%.c,$(BUILD)/srtobj/%.o,$(SRTSRCS))
 SRLIB     := $(BUILD)/libstation_reseau.a
 SRTEST    := $(BUILD)/test_station_reseau
 SRHDRS    := $(STHDRS) $(wildcard station-reseau/src/*.h station-reseau/src/*.inc station-reseau/tests/*.h)
-# Jansson n'est appelé par aucune source de la Station : retiré de la ligne de liens (16/12/2026), pour
-# que bibliotheques.json (station-reseau/bibliotheques-c.tsv) ne nomme que ce qui est lié.
-SRLIBS    := -levent_extra -levent_openssl -levent_core -lssl -lcrypto -lz
+# Jansson n'est appelé que par les sources du levé partagées avec le hub (c_port/leve) : lié seulement
+# si elles sont là, pour que bibliotheques.json (station-reseau/bibliotheques-c.tsv) ne nomme que ce
+# qui est lié.
+SRLIBS    := -levent_extra -levent_openssl -levent_core -lssl -lcrypto -lz $(if $(wildcard leve/*.c),-ljansson)
 SRORACLE_DIR ?= $(ST16CARGO)
 SRORACLE  := $(SRORACLE_DIR)/release/station-reseau-oracle
 SRCORPUS  := $(SRBUILD)/corpus-station-reseau.txt
