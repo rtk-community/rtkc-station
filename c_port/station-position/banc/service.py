@@ -39,6 +39,9 @@ def verifie(ok, quoi):
         print(f"ÉCHEC : {quoi}", file=sys.stderr)
 
 
+ATTENTE_S = 120
+
+
 def ms(jours, heures=0, minutes=0):
     return (NUMERO + jours) * J + (heures * 60 + minutes) * 60000
 
@@ -165,15 +168,19 @@ class Banc:
     def lancer(self):
         return self.dire(f"lancer {NUMERO} {ANTENNE} {H} -")
 
-    def jusqu_a(self, etapes, n=60, pride=None):
-        for _ in range(n):
+    def jusqu_a(self, etapes, n=60, pride=None, absent=False, quand=None):
+        """Des tours jusqu'à l'une des étapes. Un tour n'attend que 150 ms : sous charge, un processus à part ou un
+        téléchargement en demande davantage, d'où au moins `n` tours et jusqu'à ATTENTE_S. `absent` : l'étape ne doit
+        pas venir, `n` tours exactement."""
+        fin, i = time.monotonic() + ATTENTE_S, 0
+        while True:
             self.dire("tic")
             if pride:
                 pride()
             e = self.etat()
-            if e["etape"] in etapes:
+            i += 1
+            if e["etape"] in etapes or (quand and quand(e)) or (i >= n and (absent or time.monotonic() >= fin)):
                 return e
-        return self.etat()
 
     def pride_repond(self, ecart=(0.0, 0.0, 0.0), code="ok"):
         dem = os.path.join(self.d, "echange/demande/demande.json")
@@ -221,7 +228,7 @@ class Banc:
 
     def calculer(self, pride=None):
         self.lancer()
-        e = self.jusqu_a(["attente_produits"], 3)
+        e = self.jusqu_a(["attente_produits"], 3, absent=True)
         verifie(e["etape"] == "attente_fichier", f"avant la fin de la journée : {e['etape']}")
         self.dire(f"heure {ms(1, 0, 20)}")
         e = self.jusqu_a(["attente_produits"], 3)
@@ -234,7 +241,7 @@ def cas(b):
     # Accord : vérifiée par PRIDE.
     b.monter()
     e = b.calculer(b.pride_repond)
-    verifie(e["etape"] == "pret" and e["controle"]["etat"] == "accord", f"accord : {e['etape']} {e['controle']} {e['raison_pride']}")
+    verifie(e["etape"] == "pret" and e["controle"]["etat"] == "accord", f"accord : {e['etape']} {e['raison']} {e['controle']} {e['raison_pride']}")
     q = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
     verifie(q["produits"] == "rapide" and q["voisine"] is False and q["jour"] == "2026-12-06", f"demande : {q}")
     verifie(os.listdir(os.path.join(b.d, "position/travail")) == [], "travail vidé après le contrôle")
@@ -271,7 +278,7 @@ def cas(b):
     b.monter()
     e = b.calculer(lambda: b.pride_repond(code="memoire_insuffisante"))
     verifie(e["etape"] == "pret" and e["controle"]["etat"] == "echec" and e["raison_pride"] == "memoire_insuffisante",
-            f"PRIDE en échec : {e['etape']} {e['controle']} {e['raison_pride']}")
+            f"PRIDE en échec : {e['etape']} {e['raison']} {e['controle']} {e['raison_pride']}")
     b.demonter()
 
     b.monter(pride=False)
@@ -289,7 +296,7 @@ def cas(b):
 
     b.monter(sans_rotation=True)
     e = b.calculer(b.pride_repond)
-    verifie(e["etape"] == "pret" and e["raison_pride"] == "produits_absents", f"sans rotation : {e['etape']} {e['raison_pride']}")
+    verifie(e["etape"] == "pret" and e["raison_pride"] == "produits_absents", f"sans rotation : {e['etape']} {e['raison']} prochain={e.get('prochain_ms')} {e['raison_pride']}")
     b.demonter()
 
     # Refus de notre règle : PRIDE n'est pas lancé.
@@ -347,7 +354,7 @@ def cas(b):
     else:
         b.lancer()
         b.dire(f"heure {ms(1, 0, 20)}")
-        e = b.jusqu_a(["attente_produits"], 3)
+        e = b.jusqu_a(["attente_produits"], 3, quand=lambda e: e["raison"] == "journee_trop_courte")
         verifie(e["etape"] == "attente_fichier" and e["raison"] == "journee_trop_courte" and e["jour"] == "2026-12-07",
                 f"moins de 12 h : {e['etape']} {e['raison']} {e['jour']}")
     b.demonter()
