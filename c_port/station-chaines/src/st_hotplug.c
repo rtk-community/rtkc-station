@@ -627,7 +627,7 @@ static int hex_digit(uint8_t c)
 
 /* Deux phrases distinctes dans le flux, pas deux lectures de la même
  * phrase. L'analyse générale st_sniff_buf reste celle de l'oracle. */
-size_t st_hotplug_valid_nmea(const uint8_t *b, size_t n)
+static size_t compter_nmea(const uint8_t *b, size_t n)
 {
     size_t count = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -640,6 +640,12 @@ size_t st_hotplug_valid_nmea(const uint8_t *b, size_t n)
             (j+3 == n || b[j+3] == '\r' || b[j+3] == '\n')) count++;
         i = j - 1;
     }
+    return count;
+}
+
+size_t st_hotplug_valid_nmea(const uint8_t *b, size_t n)
+{
+    size_t count = compter_nmea(b, n);
     return count < 2 ? 0 : count;
 }
 
@@ -656,7 +662,12 @@ static void classify(st_hotplug *h, bool eof)
         probe_error(h, "lecture", ENOMEM);
         return;
     }
-    if (h->initial) s.nmea_sentences = st_hotplug_valid_nmea(h->buf, h->blen);
+    /* Une seule phrase correcte suffit pour garder ce débit, même s'il
+     * en faut deux pour déclarer le format. Ne balayer après du bruit que
+     * sur une Station neuve et après le contrôle des lecteurs de probe_baud. */
+    size_t phrases = h->initial ? compter_nmea(h->buf, h->blen) : 0;
+    if (h->initial) s.nmea_sentences = phrases >= 2 ? phrases : 0;
+    bool balayer = !h->blen || (h->initial && h->blen >= 8 && !phrases);
     bool usable;
     const char *format = st_hotplug_classify(&s, &usable);
     if (format || !h->extended) h->last = s;
@@ -672,7 +683,7 @@ static void classify(st_hotplug *h, bool eof)
     }
     if (format || h->extended) {
         result(h, true);
-    } else if (!eof && !h->blen && ++h->baud_i < h->n_bauds) {
+    } else if (!eof && balayer && ++h->baud_i < h->n_bauds) {
         probe_baud(h);
     } else {
         result(h, false);

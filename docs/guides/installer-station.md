@@ -99,6 +99,11 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    les mesures** avant de choisir le récepteur, ou arrêtez l’enregistrement ensuite dans
    **Réglages → Enregistrement**. Pour une entrée TCP, utilisez **Ajouter à la main**.
 
+   Avec un adaptateur USB-série, la Station écoute d’abord à la vitesse en place.
+   Si elle ne peut pas vérifier que le port est libre, elle conserve cette vitesse.
+   Si aucune mesure n’arrive, vérifiez que l’ancien logiciel est arrêté, puis choisissez
+   **Ajouter à la main** et la vitesse réglée sur le récepteur.
+
    Sur l’Accueil, ouvrez **Je connais déjà la position** pour saisir vos coordonnées ou lire
    un rapport de calcul. Sinon, suivez l’enregistrement du premier fichier quotidien.
    Une fois complet, faites-le calculer par un service de calcul et collez son rapport. Si la
