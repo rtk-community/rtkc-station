@@ -1,4 +1,4 @@
-//! État matériel publié par le récepteur lui-même (audit Spider/Pivot, point 6).
+//! État matériel publié par le récepteur lui-même.
 //!
 //! - **Septentrio** : bloc SBF `ReceiverStatus` (4014). Il donne la température du récepteur, la
 //!   charge de son processeur, le défaut d'antenne (`RxError` bit 5, surintensité : court-circuit

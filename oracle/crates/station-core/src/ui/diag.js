@@ -1,5 +1,5 @@
 /*
- * Station de RTK Community : bilan détaillé de l'onglet Diagnostics (11/11) — Récepteur, Réseau,
+ * Station de RTK Community : bilan détaillé de l'onglet Diagnostics — Récepteur, Réseau,
  * Micro-ordinateur, Journaux, rapport à envoyer au support. Se dessine dans #diag, sous les
  * diagnostics des agents. Lit GET api/diagnostics toutes les 30 s ; les journaux par
  * GET api/diagnostics/logs (station, service, noyau), relus toutes les 5 s en mode « suivre ».
@@ -135,7 +135,7 @@
   const SUBJ = { hub: "Liaison au hub", ssr: "Mode base SSR" };
   // Incidents : une coupure suivie de son retour au vert (même sujet) tient une seule ligne,
   // repliée sous « Incidents résolus seuls » ; seul un état encore mauvais reste déplié avec sa
-  // cause probable et quoi faire (retours du propriétaire du 01/12/2026, point 12).
+  // cause probable et quoi faire.
   function incidents(all) {
     const open = {}, done = [], now = [];
     // « good » (retour au vert) et « info » (« prêt ») ne sont pas des incidents : ils ferment

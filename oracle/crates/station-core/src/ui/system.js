@@ -1,7 +1,7 @@
 /*
  * Station de RTK Community : page « Système » (lot S3) — version et installation, mises à jour par le
  * hub, redémarrage de la station, redémarrage ou extinction de la machine (utilisateur connecté),
- * mise à jour du système d'exploitation avec barre de progression (7/11). Les journaux sont dans
+ * mise à jour du système d'exploitation avec barre de progression. Les journaux sont dans
  * l'onglet Diagnostics (diag.js).
  */
 (function () {

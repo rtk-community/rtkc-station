@@ -6,7 +6,7 @@
 // lien_btn ; etats.py : carte des états sans donnée), passés par les mêmes règles (inks : encre des
 // mots d'état ; svgvars : couleurs des dessins dans « style »).
 //
-// Règle (décisions D6 et D7 du 16/12/2026) : textes et valeurs de la Station ; ce qu'elle ne sait
+// Règle : textes et valeurs de la Station ; ce qu'elle ne sait
 // pas s'écrit « inconnu » ou « non disponible », avec la raison ; aucun graphique vide dessiné.
 /* global Vigie */
 var VigieSys = (function () {

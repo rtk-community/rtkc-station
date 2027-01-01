@@ -962,7 +962,7 @@ mod tests {
         // L'observateur est comparé : jamais « utilisé », écarts mesurés.
         let o = &with.providers[1];
         assert_eq!(o.n_used, 0);
-        // Observateur jamais mêlé, mais comparé : ses RMS valent (relevé quotidien, audit du 8/11).
+        // Observateur jamais mêlé, mais comparé : ses RMS valent (relevé quotidien).
         assert!(o.n_compared > 0);
         assert!(o.rms[0] > 1.0, "{:?}", o.rms);
     }

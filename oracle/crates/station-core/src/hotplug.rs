@@ -1,6 +1,4 @@
-//! Récepteurs branchés à chaud ou à froid (6/11 ; le propriétaire : « ça devrait être plug and
-//! play, il n'y a pas de défaut, on branche à chaud ou à froid, il détecte le nouveau
-//! périphérique »).
+//! Récepteurs branchés à chaud ou à froid.
 //!
 //! - Un récepteur **débranché** n'est pas une panne : son entrée passe à l'état `absent`
 //!   (`input.rs`), sans alerte ni voyant rouge, et la chaîne reprend seule dès qu'il revient.

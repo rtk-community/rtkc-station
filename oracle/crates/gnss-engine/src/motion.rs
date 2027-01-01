@@ -1,7 +1,6 @@
 //! Suivi du mouvement d'une antenne à partir d'une série de solutions RTK fixées, exprimées en
 //! écarts Est, Nord, Haut (m) à sa position déclarée. Partagé par la Station (contrôle de position
-//! par la base elle-même) et par le hub (mouvement rapide vu depuis les voisines), à la manière du
-//! « Rapid Motion Engine » de Trimble Pivot et du « Site Monitor » des serveurs Leica :
+//! par la base elle-même) et par le hub (mouvement rapide vu depuis les voisines) :
 //!
 //! - **mouvement brusque** : trois solutions fixées d'affilée à plus de 3 cm en plan (4,5 cm en
 //!   hauteur) de la médiane de la minute qui précède → `moved`, gardé 10 min ;

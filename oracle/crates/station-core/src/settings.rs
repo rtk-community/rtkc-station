@@ -223,7 +223,7 @@ pub enum Change {
     /// sans redémarrage (`uiauth::Login::change`), tous les appareils sont déconnectés.
     UiPasswordSet {
         password: String,
-        /// Mot de passe actuel, exigé par l'API pour changer (demande du propriétaire, 12/11/2026).
+        /// Mot de passe actuel, exigé par l'API pour changer.
         #[serde(default)]
         current: String,
     },
@@ -330,9 +330,9 @@ pub enum Change {
         signing_key: String,
         replace: bool,
         expected_config: String,
-        /// Autres récepteurs reliés par la même démarche (11/11) : (récepteur, jeton).
+        /// Autres récepteurs reliés par la même démarche : (récepteur, jeton).
         more: Vec<(String, String)>,
-        /// Sorties vers le caster du hub, identifiants de source générés par le hub (11/11).
+        /// Sorties vers le caster du hub, identifiants de source générés par le hub.
         casters: Vec<HubCaster>,
     },
     #[serde(skip)]

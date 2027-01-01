@@ -40,7 +40,7 @@
  * `MAIL_TOTAL` de notify.rs. Sans elle, un serveur muet, ou qui répond au compte-gouttes sans jamais
  * finir, bloquait l'envoi et toute la file des alertes derrière lui. Réduite par les essais. */
 static unsigned smtp_total_s = 60;
-/* Agent HTTP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
+/* Agent HTTP : nouveau nom dans le programme unique, ancien nom de l'oracle ailleurs. */
 #define USER_AGENT st_prov_texte("RtkcStation/" ST_VERSION, "RTKCStation/" ST_VERSION)
 
 /* ---- TLS --------------------------------------------------------------------------------- */

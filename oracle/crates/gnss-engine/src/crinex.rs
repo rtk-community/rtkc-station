@@ -806,7 +806,7 @@ mod tests {
 
     /// Fichiers déposés par un utilisateur : caractère multi-octet à cheval sur une colonne lue,
     /// fin d'en-tête dans les deux lignes CRINEX. Une erreur, jamais de panique (trouvé par
-    /// mutation des lecteurs, audit du 10/11).
+    /// mutation des lecteurs).
     #[test]
     fn colonnes_non_ascii_et_en_tete_tronque_refuses() {
         let tete = format!(

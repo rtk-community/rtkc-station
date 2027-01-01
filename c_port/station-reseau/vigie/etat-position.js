@@ -9,8 +9,8 @@
 // Lambert-93 : calculé ici depuis la position déclarée (projection conique conforme de l'IGN, GRS80),
 // seulement si le repère déclaré est RGF93 ou ETRS89. Altitude NGF-IGN69 : non disponible (il faut la
 // grille de conversion RAF20 de l'IGN, que la Station n'a pas) (D7). Précision d'une référence : la
-// Station ne la connaît pas (« — »). « Demander une nouvelle moyenne au hub » (décision du propriétaire
-// du 17/12/2026, contrat docs/contrat-api/23-demande-moyenne.md) : la Station demande au hub un nouveau
+// Station ne la connaît pas (« — »). « Demander une nouvelle moyenne au hub » (contrat
+// docs/contrat-api/23-demande-moyenne.md) : la Station demande au hub un nouveau
 // levé de 24 h en annonçant que l'antenne a été déplacée ou changée ; un opérateur du hub l'accepte ou la
 // refuse, le hub ne lance rien seul. Routes codées en C23 : GET et POST /api/vigie/hub/moyenne. Bouton
 // éteint, avec la raison, sans hub relié à la chaîne affichée ou sans connexion. Fenêtres « #moyenne »

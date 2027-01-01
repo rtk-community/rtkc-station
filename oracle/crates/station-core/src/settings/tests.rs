@@ -278,7 +278,7 @@ fn ajouter_puis_retirer_un_recepteur() {
 }
 
 /// Enregistrement RINEX 4.02 ajouté puis modifié en 3.04 quotidien ; permis en édition
-/// Station (comme les fichiers de RTKBase) ; quatrième caster toujours refusé.
+/// Station ; quatrième caster toujours refusé.
 #[test]
 fn enregistrement_rinex_depuis_la_page() {
     let d = tempfile::tempdir().unwrap();
@@ -1524,7 +1524,7 @@ fn alertes_connexion_copies_filtres_et_envoi() {
     .is_err());
 }
 
-/// Mode base SSR (règle du propriétaire, 11/11) : le caster de Centipède rangé sur B (mosaic-X5)
+/// Mode base SSR : le caster de Centipède rangé sur B (mosaic-X5)
 /// passe sur A (UM980/UM982) ; la sortie vers le hub reste sur B.
 #[test]
 fn modele_ssr_range_centipede_sur_a_et_garde_le_hub_sur_b() {

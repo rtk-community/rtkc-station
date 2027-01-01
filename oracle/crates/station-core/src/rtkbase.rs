@@ -6,7 +6,7 @@
 //! montage, mot de passe ; NTRIP 1 comme `str2str`), serveur RTCM local et enregistrement
 //! (édition Master). Ce qui ne l'est pas est signalé : la station n'invente rien.
 //!
-//! **RTKBase à plusieurs récepteurs** (fork du réseau, relevé du poste d’essai le 3/11) : sections
+//! **RTKBase à plusieurs récepteurs** (fork du réseau) : sections
 //! `[receiver_stream_<identité>]` (périphérique, format, débit, libellé) et sorties `ntrip_A` à
 //! `ntrip_F`, chacune avec sa source (`ntrip_x_source`, `main` par défaut). Chaque récepteur
 //! devient une chaîne, avec les sorties qu'il alimente ; tous sont placés dans un même groupe
@@ -752,7 +752,7 @@ rtcm_svr_port='5016'
         let e = Enabled::parse("ntrip_a,rtcm_svr,file").unwrap();
         let st = import(&s, &opts(Some(e.clone()), &[], &[], false)).unwrap();
         assert_eq!(st.secrets.len(), 1);
-        // Serveur RTCM et fichiers : repris dans les deux éditions (5/11).
+        // Serveur RTCM et fichiers : repris dans les deux éditions.
         assert!(st.toml.contains("kind = \"tcp_server\"") && st.toml.contains("0.0.0.0:5016"));
         assert!(st.toml.contains("kind = \"file\""));
         check(&st.toml, Edition::Station);

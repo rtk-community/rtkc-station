@@ -1,5 +1,5 @@
 //! Agent SNMP en lecture seule (v1 et v2c) : l'état de surveillance de la station pour les parcs
-//! suivis par Zabbix, Nagios ou LibreNMS (audit concurrence, point 4 ; PolaRx et NetR9 en ont un).
+//! suivis par Zabbix, Nagios ou LibreNMS.
 //!
 //! ```toml
 //! [snmp]
@@ -295,7 +295,7 @@ pub const SET: u8 = 0xa3;
 pub const GETBULK: u8 = 0xa5;
 
 /// Requête décodée, ou `None` si le message est mal formé : chaque niveau doit être consommé en
-/// entier (un TLV tronqué n'est jamais pris pour une fin de liste — revue du 7/11, C3), et
+/// entier (un TLV tronqué n'est jamais pris pour une fin de liste), et
 /// chaque varbind est un OID suivi de NULL.
 pub fn decode_request(pkt: &[u8]) -> Option<Request> {
     let mut top = Rd { b: pkt };
@@ -1031,7 +1031,7 @@ mod tests {
         assert!(!v.is_empty());
     }
 
-    /// Messages mal formés refusés (revue du 7/11, C3) : liste de varbinds tronquée après
+    /// Messages mal formés refusés (C3) : liste de varbinds tronquée après
     /// un varbind valide, longueur indéfinie, valeur autre que NULL, octets en trop ; le même
     /// message bien formé reste accepté.
     #[test]

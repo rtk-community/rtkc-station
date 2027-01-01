@@ -96,7 +96,7 @@ pub fn parse_gga(line: &str) -> Option<Gga> {
     }
     let dm = |v: &str, deg_len: usize| -> Option<f64> {
         // Champ reçu du réseau : découpe par octets sur de l'ASCII seulement (un caractère
-        // multi-octet faisait paniquer la découpe, audit du 8/11).
+        // multi-octet faisait paniquer la découpe).
         if !v.is_ascii() || v.len() < deg_len + 2 {
             return None;
         }
@@ -134,8 +134,8 @@ pub fn parse_gga(line: &str) -> Option<Gga> {
 mod tests {
     use super::*;
 
-    /// Position non finie ou hors du globe, somme de contrôle juste : refusée (audit du 10/11 ;
-    /// « 48inf » donnait une latitude infinie, « 99 » degrés passait tel quel).
+    /// Position non finie ou hors du globe, somme de contrôle juste : refusée (« 48inf » donnait une
+    /// latitude infinie, « 99 » degrés passait tel quel).
     #[test]
     fn gga_position_non_finie_ou_hors_globe_refusee() {
         for (lat, lon) in [
@@ -169,7 +169,7 @@ mod tests {
         assert_eq!((g.lat, g.lon), (-90.0, -180.0));
     }
 
-    /// Champ non ASCII avec une somme de contrôle juste : refusé, jamais de panique (audit du 8/11).
+    /// Champ non ASCII avec une somme de contrôle juste : refusé, jamais de panique.
     #[test]
     fn gga_non_ascii_refusee() {
         for body in [

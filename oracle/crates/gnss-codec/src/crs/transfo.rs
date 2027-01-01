@@ -1,6 +1,6 @@
 //! Messages RTCM 3 de transformation de coordonnées (RTCM 10403.3, § 3.5.x) : ils permettent à un
 //! récepteur mobile de convertir lui-même sa position (repère du réseau, ITRF) en coordonnées
-//! nationales (RGF93, projection Lambert, altitudes), comme le font Leica Spider ou Trimble Pivot.
+//! nationales (RGF93, projection Lambert, altitudes).
 //!
 //! - 1021 : Helmert / Molodensky abrégé (7 paramètres, noms des repères, zone de validité) ;
 //! - 1023 : résidus sur une grille de 16 points en coordonnées ellipsoïdales (φ, λ, h) ;

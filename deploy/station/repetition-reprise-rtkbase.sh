@@ -39,7 +39,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "== faux poste d’essai : RTKBase à plusieurs récepteurs (relevé du 3/11), dossier $W"
+echo "== fausse base RTKBase à plusieurs récepteurs, dossier $W"
 id basegnss >/dev/null 2>&1 || useradd -m basegnss
 R=/home/basegnss/rtkbase; mkdir -p "$R/receiver_cfg"
 SINK_PORT=12101

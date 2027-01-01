@@ -5,7 +5,8 @@
 // systemd), et un faux hub d'appairage HTTPS (AC jetable du banc, openssl) sur 127.0.0.1. Toute autre
 // adresse est refusée. Politique de sécurité en mode bloquant : aucune violation ni erreur de script.
 // Chaque page : français et anglais, ordinateur (1440 px) et téléphone (360 px) ; une seule Station,
-// toutes les fonctions pour tous (décision du 16/12/2026) ; ce qui s'affiche vient de l'API de la même Station, ce qui s'enregistre est relu
+// toutes les fonctions pour tous ; ce qui s'affiche vient de l'API de la même Station, ce qui
+// s'enregistre est relu
 // (station.toml par /api/settings, vigie.json par /api/vigie/settings).
 // Usage : node scripts/test-station-vigie-reglages.cjs --station BIN --faux BIN --page NOM.html
 'use strict';
@@ -792,7 +793,7 @@ async function pageDonnees(nav, st) {
 async function pageAvance(nav, st, a) {
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-avance.html');
-  // Plus de mode simple ni pro (décision du 16/12/2026) : ni interrupteur « Mode pro », ni choix du mode ;
+  // Plus de mode simple ni pro : ni interrupteur « Mode pro », ni choix du mode ;
   // les trois fonctions (contrôle croisé, entrée de secours, secours et complément) sont offertes.
   eq(await b.locator('[data-ra="pro"], [data-form="mode"], [data-ra="mode"]').count(), 0, 'Avancé : ni interrupteur « Mode pro » ni choix du mode');
   eq(await b.locator('[role="switch"][data-ra]').count(), 3, 'Avancé : trois fonctions (contrôle croisé, secours, complément)');

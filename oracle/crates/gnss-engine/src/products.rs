@@ -1821,7 +1821,7 @@ pub fn write_bia(osb: &[(Sat, Signal, bool, f64)], start: Epoch, end: Epoch) -> 
 mod tests {
     use super::*;
 
-    /// Fichiers altérés (audit du 10/11) : une seconde « nan » dans un CLK, une ligne ANTEX de
+    /// Fichiers altérés : une seconde « nan » dans un CLK, une ligne ANTEX de
     /// moins de 8 octets dans un bloc de fréquence. Aucune panique : la ligne est ignorée.
     #[test]
     fn fichiers_alteres_sans_panique() {
