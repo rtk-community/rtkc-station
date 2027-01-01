@@ -3,6 +3,12 @@
 
 ## À venir
 
+## 1.0.0-rc.3 — 2 janvier 2027
+
+Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la
+1.0.0-rc.2 sont dans les [notes de version](docs/notes-de-version/1.0.0-rc.3.md).
+
+- Installation. La Station reprend un fichier de réglages privé de RTKBase. Le retour vérifie les services à relancer et retire le pare-feu propre à la Station, comme la désinstallation. La mise à jour passe aussi quand un seul service de RTKBase est rallumé.
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
