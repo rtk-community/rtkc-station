@@ -127,8 +127,31 @@ position (NMEA), utilisez **Régler le récepteur** sur l’Accueil. La Station 
 envoyer de commande avant votre clic. Au clic, la page demande le mot de passe, ou propose
 de le choisir. Lisez d’abord l’avertissement si le récepteur est
 déjà réglé sur une position fixe. Laissez la page ouverte et vérifiez le retour des
-mesures. Pour un modèle inconnu, ouvrez **Système › Entretien**.
+mesures.
 [Voir les précautions par modèle](../station/INSTALLATION.md#régler-le-récepteur-depuis-laccueil).
+
+### Autre récepteur en RTCM 3
+
+Si l’Accueil indique que le modèle ne dispose pas de réglage automatique, dépliez
+**Autre récepteur en RTCM 3**. La Station peut diffuser et enregistrer un flux RTCM 3
+sans connaître le modèle. Si le récepteur émet déjà ce flux, vérifiez ses réglages
+avant de les modifier.
+
+1. Dans l’outil du fabricant, choisissez le mode base et la sortie RTCM 3 sur le port
+   utilisé. En liaison série, réglez le même débit dans le récepteur et la Station.
+   Par exemple, 115200 bauds conviennent si le débit des messages tient dans cette limite.
+2. Faites émettre la position de référence (1005 ou 1006) et les observations MSM par
+   constellation, par exemple 1074 ou 1077 pour le GPS. Une sortie NMEA seule ne donne
+   pas ces mesures. Le message 1033 peut identifier le modèle mais reste facultatif.
+3. Avant toute diffusion, comparez la position déclarée dans la Station à celle de la
+   base. Les deux doivent décrire le même point de référence de l’antenne. Si les
+   coordonnées divergent, vérifiez le repère et la hauteur d’antenne.
+4. Dans **Liaisons**, contrôlez les messages reçus puis ceux transmis par chaque sortie.
+   Si l’enregistrement RTCM est activé, vérifiez dans **Enregistrements** que le fichier
+   se remplit.
+
+La reconnaissance expérimentale du Quectel LG290P, lorsqu’elle est activée, peut
+identifier le modèle par le port ou le message 1033. Elle ne configure pas le récepteur.
 
 Source : `docs/manuel/fr/manuel.md` § 14 (Installer pas à pas, Première mise en route,
 Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.

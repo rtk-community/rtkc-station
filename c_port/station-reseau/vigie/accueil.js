@@ -861,6 +861,28 @@
     return texte;
   }
 
+  function guideRtcm(lg, ouvert) {
+    var fr = lg === "fr";
+    var etapes = fr ? [
+      ["Sortie du récepteur", "Dans l’outil du fabricant, choisissez le mode base et une sortie RTCM 3. Les phrases NMEA seules ne suffisent pas."],
+      ["Messages", "Envoyez la position (1005 ou 1006) et les observations MSM des constellations suivies, par exemple 1074 ou 1077 pour le GPS. Le message 1033 peut indiquer le modèle."],
+      ["Vitesse", "Sur un port série, choisissez le même débit des deux côtés, par exemple 115200 bauds si le flux le permet."],
+      ["Position", "Vérifiez que la position déclarée dans la Station et celle du récepteur correspondent au même point de référence de l’antenne avant de diffuser."],
+      ["Contrôle", "Dans Liaisons, vérifiez les messages reçus puis transmis. Dans Enregistrements, vérifiez le fichier si l’enregistrement RTCM est activé."]
+    ] : [
+      ["Receiver output", "Use the manufacturer’s tool to set base mode and select RTCM 3 output. NMEA sentences alone are not enough."],
+      ["Messages", "Send the position (1005 or 1006) and MSM observations for the tracked constellations, for example 1074 or 1077 for GPS. Message 1033 can identify the model."],
+      ["Speed", "For a serial port, match the rate at both ends, for example 115200 baud if sufficient for the stream."],
+      ["Position", "Before broadcasting, check that the position declared in the Station and the receiver coordinates refer to the same antenna reference point."],
+      ["Check", "In Links, check the messages received and then those sent. In Recordings, check the file if RTCM recording is enabled."]
+    ];
+    return '<details data-guide-rtcm' + (ouvert ? ' open' : '') + '><summary>' +
+      (fr ? "Autre récepteur en RTCM 3" : "Other RTCM 3 receiver") +
+      '</summary><ol>' + etapes.map(function (e) {
+        return '<li><strong>' + esc(e[0]) + '</strong> ' + esc(e[1]) + '</li>';
+      }).join("") + '</ol></details>';
+  }
+
   function panneauReglage(lg, d) {
     var fr = lg === "fr", c = reglageRx;
     var bouton = function (action, titre, rang) {
@@ -928,14 +950,15 @@
         "The receiver has a fixed position. No settings sent.";
       else if (c.code === "unknown_mode") contenu = fr ? "Mode du récepteur non reconnu. Aucun réglage envoyé." :
         "Receiver mode not recognised. No settings sent.";
-      else if (c.code === "unknown_model") contenu = fr ? "Modèle non pris en charge. Modèles compatibles : F9P, X20P, UM980, UM982 et mosaic." :
-        "Model not supported. Supported receivers: F9P, X20P, UM980, UM982 and mosaic.";
+      else if (c.code === "unknown_model") contenu = fr ? "Modèle non pris en charge pour le réglage automatique. La Station peut lire un flux RTCM 3 déjà configuré." :
+        "Model not supported for automatic setup. The Station can read an existing RTCM 3 stream.";
       else if (c.code === "no_measurements") contenu = fr ? "Aucune mesure reçue. Rien n’a été enregistré. Vérifiez l’antenne et sa vue du ciel." :
         "No observations received. Nothing was saved. Check the antenna and its view of the sky.";
       else if (c.code === "no_response" || c.code === "receiver") contenu = fr ? "Aucune réponse. Vérifiez le câble et l’alimentation du récepteur." :
         "No response. Check the receiver cable and power.";
       else contenu = fr ? "Aucune confirmation du récepteur. Vérifiez le branchement." : "No confirmation from the receiver. Check its connection.";
       suite = bouton("reessayer", fr ? "Réessayer" : "Retry") + lien;
+      if (c.code === "unknown_model") suite = guideRtcm(lg, c.guide) + suite;
     } else {
       contenu = c.etape === "retour" ? (fr ? "Retour aux réglages d’avant…" : "Restoring previous settings…") :
         (fr ? "Réglage en cours…" : "Configuring receiver…");
@@ -2215,6 +2238,10 @@
       }
     }
     ajouterRecepteur(main, d, o);
+    var guide = main.querySelector("[data-guide-rtcm]");
+    if (guide) guide.addEventListener("toggle", function () {
+      if (guide.isConnected && reglageRx && reglageRx.code === "unknown_model") reglageRx.guide = guide.open;
+    });
     main.querySelectorAll("[data-remplacer]").forEach(function (b) {
       b.addEventListener("click", function () { modifierStation(o, d.page.remplacements[Number(b.dataset.remplacer)], true); });
     });

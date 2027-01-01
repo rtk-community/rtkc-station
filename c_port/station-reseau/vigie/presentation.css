@@ -192,3 +192,8 @@
 }
 .station .reglage-rx button {cursor:pointer;font-weight:600}
 .station .reglage-rx a {display:inline-flex;align-items:center;min-height:44px}
+.station [data-guide-rtcm] {flex:1 0 100%;min-width:0;line-height:1.55}
+.station [data-guide-rtcm] summary {font-weight:600;cursor:pointer;color:var(--accent);padding-block:11px}
+.station [data-guide-rtcm] ol {margin:10px 0 0;padding-inline-start:1.5em}
+.station [data-guide-rtcm] li strong {display:block}
+.station [data-guide-rtcm] li+li {margin-top:8px}
