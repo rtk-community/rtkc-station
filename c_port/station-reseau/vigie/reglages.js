@@ -455,7 +455,7 @@
         }).join("") + (suite || "") + "</fieldset>";
     }
     var rapides = groupe(t.materiel, [[1005, t.base], [1006, t.hauteurMessage], [1033, t.equipement]],
-      '<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-msm style="width:19px;height:19px">MSM4 / MSM7</label>');
+      '<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-msm style="width:19px;height:19px">Observations (MSM4 / MSM7)</label>');
     var html = groupe(t.materiel, [[1230, "GLONASS"]]);
     var systemes = ["GPS", "GLONASS", "Galileo", "SBAS", "QZSS", "BeiDou", "NavIC"];
     [7, 4].forEach(function (m) {

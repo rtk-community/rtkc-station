@@ -555,6 +555,8 @@ async function reglagesEnvoi(nav, st) {
     const rover = form.getByRole('switch', { name: t[5] });
     eq(await rover.getAttribute('aria-checked'), 'false', quoi + ' : rover de contrôle éteint');
     ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), quoi + ' : pas de débordement');
+    // La case des messages MSM est un filtre : son nom la distingue du choix « Messages envoyés ».
+    eq(await form.getByLabel('Observations (MSM4 / MSM7)', { exact: true }).count(), 1, quoi + ' : case des observations');
     await msm().selectOption('msm4');
     await cad().selectOption('1hz');
     await rover.focus();
