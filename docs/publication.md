@@ -339,8 +339,9 @@ de fusion, seuls les essais avec des index fabriqués sont lancés.
 
 Si le flux échoue, lire le nom de la bibliothèque et l’architecture. Vérifier
 la version disponible et suivre la procédure de mise à jour des licences du
-§ 4, puis refaire la construction à blanc. Si l’index est indisponible,
-rétablir son accès et relancer la veille. Le flux ne publie aucun paquet.
+§ 4, puis refaire la construction à blanc. Un index qui ne répond pas est
+redemandé trois fois, puis annoncé « index indisponible », à part des écarts de
+version : rétablir son accès et relancer la veille. Le flux ne publie aucun paquet.
 
 La comparaison porte sur les versions amont figurant dans le tableau.
 Elle ne détecte pas une révision Alpine seule (`-rN`) et ne remplace pas

@@ -82,8 +82,32 @@ class Versions(unittest.TestCase):
             with self.subTest(cas=cas[:32]):
                 self.assertTrue(self.v.comparer(cas, "x86_64", self.lignes))
 
+    def test_index_injoignable(self):
+        # apk rend 0 quand le dépôt ne répond pas : seule la ligne « fetch » sort.
+        vide = "fetch https://exemple/APKINDEX.tar.gz\n"
+        erreur = io.StringIO()
+        with patch.object(self.v, "index_apk", return_value=vide), patch.object(self.v.time, "sleep"), \
+             contextlib.redirect_stderr(erreur):
+            self.assertEqual(self.v.main(), 2)
+        self.assertIn("index indisponible", erreur.getvalue())
+        self.assertNotIn("introuvable", erreur.getvalue())
+
+    def test_coupure_passagere(self):
+        coupes = set()
+
+        def donne(arch, noms):
+            if arch not in coupes:
+                coupes.add(arch)
+                return ""
+            return self.index(arch)
+
+        with patch.object(self.v, "index_apk", side_effect=donne), patch.object(self.v.time, "sleep"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.v.main(), 0)
+
     def test_indisponible(self):
-        with patch.object(self.v, "index_apk", side_effect=OSError("hors ligne")), contextlib.redirect_stderr(io.StringIO()):
+        with patch.object(self.v, "index_apk", side_effect=OSError("hors ligne")), patch.object(self.v.time, "sleep"), \
+             contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.v.main(), 2)
 
 

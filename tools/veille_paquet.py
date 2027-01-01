@@ -5,12 +5,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import licences_paquet as licences  # noqa: E402
 
 CONSTRUCTION = Path(__file__).resolve().parents[1] / "c_port/station-paquet/construire.sh"
 ARCHS = ("x86_64", "aarch64", "armv7")
+ESSAIS = 3
 
 
 def sources():
@@ -36,7 +38,7 @@ def index_apk(arch, noms):
                 "--arch", arch, "--root", "/racine",
                 "--keys-dir", "/usr/share/apk/keys/" + arch, "-X", depot,
                 "--no-cache", "list", "--available", *noms]
-    return subprocess.run(commande, text=True, capture_output=True, check=True, timeout=100).stdout
+    return subprocess.run(commande, text=True, capture_output=True, check=True, timeout=50).stdout
 
 
 def comparer(index, arch, lignes):
@@ -47,6 +49,21 @@ def comparer(index, arch, lignes):
         if len(champs) >= 2 and champs[1] == arch:
             paquets.append(champs[0])
     return licences.versions("\n".join(paquets), lignes)
+
+
+def lire(arch, noms):
+    """L'index d'une architecture. `apk` rend 0 même quand le dépôt ne répond pas : une liste sans un
+    seul paquet n'est pas un écart de version, c'est un index indisponible, redemandé ESSAIS fois."""
+    for essai in range(1, ESSAIS + 1):
+        try:
+            index = index_apk(arch, noms)
+            if any(ligne.split()[1:2] == [arch] for ligne in index.splitlines()):
+                return index
+            raise ValueError("aucun paquet reçu")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            if essai == ESSAIS:
+                raise
+            time.sleep(10)
 
 
 def main():
@@ -61,7 +78,7 @@ def main():
     code = 0
     for arch in ARCHS:
         try:
-            ecarts = comparer(index_apk(arch, noms), arch, lignes)
+            ecarts = comparer(lire(arch, noms), arch, lignes)
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             print(f"{arch} : index indisponible ({e})", file=sys.stderr)
             code = 2
