@@ -717,6 +717,14 @@ static int cmp_cbs(const void *pa, const void *pb)
     return cmp_key(a->sat, a->sig, b->sat, b->sig);
 }
 
+/* Un signal sans indice dans la norme IGS SSR n'est pas publié : l'écrire sous un autre indice donnerait son biais à un
+ * autre signal. */
+static bool publiable(gc_constellation sys, gc_signal sig)
+{
+    uint8_t ind;
+    return gc_igs_signal_indicator(sys, sig, &ind) == GC_OK;
+}
+
 int ge_combine_to_messages(const ge_combine_result *res, const ge_nav_store *nav, const ge_code_biases *code,
                            const ge_phase_entries *phase, const ge_combine_config *cfg, uint8_t iod_ssr,
                            ge_ssr_messages *out)
@@ -729,25 +737,30 @@ int ge_combine_to_messages(const ge_combine_result *res, const ge_nav_store *nav
     gc_code_bias_entry *ce = malloc((code->n + 1) * sizeof *ce);
     gc_code_bias *cbv = malloc((code->n + 1) * sizeof *cbv);
     gc_phase_bias_entry *pe = malloc((phase->n + 1) * sizeof *pe);
+    size_t n_phase = 1;
+    for (size_t i = 0; i < phase->n; i++) n_phase += phase->v[i].e.n_biases;
+    gc_phase_bias *pbv = malloc(n_phase * sizeof *pbv);
     int rc = GC_ERR_NOMEM;
-    if (!buf || !oc || !cb || !ce || !cbv || !pe) goto done;
+    if (!buf || !oc || !cb || !ce || !cbv || !pe || !pbv) goto done;
     for (int sy = 0; sy < 7; sy++) {
         size_t n = 0;
         for (size_t i = 0; i < res->n_sats; i++) {
             const ge_combined_sat *s = &res->sats[i];
             if ((int)s->sat.sys != sy) continue;
             const ge_ephemeris *eph = ge_nav_store_select_iode(nav, s->sat, s->iode, res->t);
-            if (!eph) continue;
+            uint32_t iod[3];
+            if (!eph || !ge_ssr_igs_iod(eph, iod)) continue;
             ge_sat_state brdc = ge_eph_state(eph, res->t), precise;
             precise_of(&brdc, s, &precise);
             double d[3], dc, dot[3], c1;
             ge_corrections_from_state(&brdc, &precise, d, &dc);
             dc += glonass_relativity_m(s->sat, &brdc);
             rates(eph, res->t, s, d, dc, dot, &c1);
-            double half = cfg->update_interval_s / 2.0;
+            /* Le récepteur ne connaît que l'intervalle annoncé, pas la cadence réglée. */
+            double half = gc_ssr_reference_offset_s(gc_update_interval_index(cfg->update_interval_s));
             double dd[3] = {d[0] + dot[0] * half, d[1] + dot[1] * half, d[2] + dot[2] * half};
             double dcc = dc + c1 * half;
-            oc[n].orbit = (gc_orbit_corr){s->sat.prn, s->iode & 0xff, false, 0, dd[0], dd[1], dd[2], dot[0], dot[1], dot[2]};
+            oc[n].orbit = (gc_orbit_corr){s->sat.prn, iod[0], false, 0, dd[0], dd[1], dd[2], dot[0], dot[1], dot[2]};
             oc[n].clock = (gc_clock_corr){s->sat.prn, dcc, c1, 0.0};
             n++;
         }
@@ -762,7 +775,7 @@ int ge_combine_to_messages(const ge_combine_result *res, const ge_nav_store *nav
     for (int sy = 0; sy < 7; sy++) {
         size_t ne = 0, nb = 0;
         for (size_t i = 0; i < code->n; i++) {
-            if ((int)cb[i].sat.sys != sy) continue;
+            if ((int)cb[i].sat.sys != sy || !publiable(cb[i].sat.sys, cb[i].sig)) continue;
             if (ne == 0 || ce[ne - 1].prn != cb[i].sat.prn) {
                 ce[ne].prn = cb[i].sat.prn;
                 ce[ne].biases = &cbv[nb];
@@ -778,9 +791,19 @@ int ge_combine_to_messages(const ge_combine_result *res, const ge_nav_store *nav
         if (!push_split(out, &h, GC_SSR_CODE_BIAS, ce, ne, buf)) goto done;
     }
     for (int sy = 0; sy < 7; sy++) {
-        size_t n = 0;
-        for (size_t i = 0; i < phase->n; i++)
-            if ((int)phase->v[i].sat.sys == sy) pe[n++] = phase->v[i].e;
+        size_t n = 0, nb = 0;
+        for (size_t i = 0; i < phase->n; i++) {
+            if ((int)phase->v[i].sat.sys != sy) continue;
+            const gc_phase_bias_entry *src = &phase->v[i].e;
+            size_t debut = nb;
+            for (size_t j = 0; j < src->n_biases; j++)
+                if (src->biases[j].has_signal && publiable((gc_constellation)sy, src->biases[j].signal))
+                    pbv[nb++] = src->biases[j];
+            if (nb == debut) continue;
+            pe[n] = *src;
+            pe[n].biases = &pbv[debut];
+            pe[n++].n_biases = nb - debut;
+        }
         if (!n) continue;
         gc_ssr_header h;
         ge_combine_header(GC_SSR_PHASE_BIAS, (gc_constellation)sy, res->t, cfg, iod_ssr, &h);
@@ -794,6 +817,7 @@ done:
     free(ce);
     free(cbv);
     free(pe);
+    free(pbv);
     if (rc != GC_OK) ge_ssr_messages_free(out);
     return rc;
 }

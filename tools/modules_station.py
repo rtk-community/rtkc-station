@@ -18,10 +18,10 @@ from pathlib import Path
 CONTROLES = ('normes', 'test', 'asan', 'valgrind')
 # Mesures de la CI du 31/12/2026 : réunis, chaines, diag, appairage et majour prenaient 88 min pour
 # « test », presque la limite de 90 min de station.yml ; chaines seul en prend 65.
-PARTS = (('cli', 'antennes', 'osnma'),
+PARTS = (('cli', 'antennes', 'osnma', 'position'),
          ('socle', 'reseau', 'rinex', 'miseenroute'),
          ('chaines',),
-         ('diag', 'appairage', 'majour'))
+         ('diag', 'appairage', 'majour', 'pride'))
 
 
 def prerequis(cible):

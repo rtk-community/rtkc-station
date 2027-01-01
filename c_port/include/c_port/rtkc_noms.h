@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /*
  * Noms techniques « rtkc » (décision du propriétaire du 17/12/2026, docs/renommage-rtkc.md) :
  * les nouveaux noms passent d'abord, les anciens restent acceptés pendant la transition, avec un

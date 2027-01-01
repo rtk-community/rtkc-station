@@ -1,5 +1,7 @@
 /* Tables du ziggurat de rand_distr 0.4.3 (ziggurat_tables.rs, Apache-2.0 ou MIT, projet Rand),
- * recopiées à l'identique (littéraux décimaux, arrondis au double le plus proche comme en Rust). */
+ * recopiées à l'identique (littéraux décimaux, arrondis au double le plus proche comme en Rust).
+ * Copyright 2018 Developers of the Rand project.
+ * Pris sous licence MIT : texte complet dans THIRD_PARTY.md. */
 #ifndef CP_ZIG_TABLES_H
 #define CP_ZIG_TABLES_H
 #define CP_ZIG_NORM_R 3.654152885361008796

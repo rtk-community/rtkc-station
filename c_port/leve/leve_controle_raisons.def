@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 RTK Community */
+/*
+ * Raisons de la règle N (docs/hub-c/adoption-leve.md) : liste FERMÉE, à ce seul endroit.
+ * Lue par le C (leve_adoption.h) et par des scripts en Python, qui prennent chaque ligne commençant
+ * par LEVE_RAISON( : une raison par ligne, sans espace en trop. L'ordre est celui de l'affichage.
+ *
+ *   LEVE_RAISON(nom en C, "code de l'API", contrôle, CONFIRMER ou REFUSER)
+ *
+ * Les codes sont le contrat de l'API : ils ne se renomment pas.
+ */
+LEVE_RAISON(MH_LEVE_ANTENNE_ABSENTE, "antenna_missing", N1, REFUSER)
+LEVE_RAISON(MH_LEVE_ANTENNE_INCONNUE, "antenna_not_in_table", N1, REFUSER)
+LEVE_RAISON(MH_LEVE_SANS_SATELLITES, "satellite_antennas_missing", N1, REFUSER)
+LEVE_RAISON(MH_LEVE_MATERIEL_CHANGE, "equipment_changed", N2, REFUSER)
+LEVE_RAISON(MH_LEVE_REGLAGE_DIFFERENT, "antenna_differs_from_file", N2, REFUSER)
+LEVE_RAISON(MH_LEVE_PRODUITS_JOUR, "products_other_day", N3, REFUSER)
+LEVE_RAISON(MH_LEVE_PRODUITS_FAMILLES, "products_mixed", N3, REFUSER)
+LEVE_RAISON(MH_LEVE_CADENCE, "interval_not_supported", N4, REFUSER)
+LEVE_RAISON(MH_LEVE_INCOMPLET, "incomplete_solution", N4, REFUSER)
+LEVE_RAISON(MH_LEVE_DUREE_REFUS, "too_short", N4, REFUSER)
+LEVE_RAISON(MH_LEVE_GPS_REFUS, "too_few_dual_gps", N6, REFUSER)
+LEVE_RAISON(MH_LEVE_ECART_REFUS, "solutions_disagree", N7, REFUSER)
+LEVE_RAISON(MH_LEVE_MOYENNE_REFUS, "mean_disagrees", N8, REFUSER)
+LEVE_RAISON(MH_LEVE_MOITIES_REFUS, "halves_disagree", N9, REFUSER)
+LEVE_RAISON(MH_LEVE_SIGMA_REFUS, "sigma_too_high", N10, REFUSER)
+LEVE_RAISON(MH_LEVE_VOISINE, "neighbour_data", N12, REFUSER)
+LEVE_RAISON(MH_LEVE_AUTONOME, "far_from_autonomous", N13, REFUSER)
+LEVE_RAISON(MH_LEVE_DUREE, "short_session", N4, CONFIRMER)
+LEVE_RAISON(MH_LEVE_TROU, "long_gap", N5, CONFIRMER)
+LEVE_RAISON(MH_LEVE_GPS, "few_dual_gps", N6, CONFIRMER)
+LEVE_RAISON(MH_LEVE_ECARTES, "satellites_excluded", N1, CONFIRMER)
+LEVE_RAISON(MH_LEVE_ECART, "solutions_differ", N7, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_CONTROLE, "no_second_opinion", N7, CONFIRMER)
+LEVE_RAISON(MH_LEVE_MOYENNE, "mean_differs", N8, CONFIRMER)
+LEVE_RAISON(MH_LEVE_MOITIES, "halves_differ", N9, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_MOITIE, "half_missing", N9, CONFIRMER)
+LEVE_RAISON(MH_LEVE_FIN, "end_differs", N9, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_FIN, "end_missing", N9, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SIGMA, "sigma_high", N10, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_SIGMA, "sigma_missing", N10, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_RADOME, "radome_not_calibrated", N11, CONFIRMER)
+LEVE_RAISON(MH_LEVE_SANS_BANDE, "calibration_incomplete", N11, CONFIRMER)
+LEVE_RAISON(MH_LEVE_AUTONOME_INCONNUE, "autonomous_unknown", N13, CONFIRMER)
+/* Hors de la règle N : levé calculé par une version du hub qui ne mesurait pas encore N2 à N6 ni N9. Jamais
+ * rendue par le programme de l'épreuve ni par la Station. */
+LEVE_RAISON_HUB(MH_LEVE_ANCIEN, "older_version", CONFIRMER)
+/* Hors de la règle N : ce que la base est devenue depuis le levé. Jugé par le hub seul, à chaque lecture et à l'adoption. */
+LEVE_RAISON_HUB(MH_LEVE_BASE_ARCHIVEE, "base_archived", REFUSER)
+LEVE_RAISON_HUB(MH_LEVE_ANTENNE_AUTRE, "antenna_changed_since", REFUSER)
+LEVE_RAISON_HUB(MH_LEVE_REPERE_HAUTEUR, "marker_height_changed", REFUSER)
+LEVE_RAISON_HUB(MH_LEVE_TRES_LOIN, "too_far_from_base", REFUSER)
+LEVE_RAISON_HUB(MH_LEVE_DEPLACEE, "antenna_moved_since", CONFIRMER)
+LEVE_RAISON_HUB(MH_LEVE_HAUTEUR, "antenna_height_changed", CONFIRMER)
+LEVE_RAISON_HUB(MH_LEVE_LOIN, "far_from_base", CONFIRMER)

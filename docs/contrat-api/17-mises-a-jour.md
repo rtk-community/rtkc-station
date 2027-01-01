@@ -21,24 +21,49 @@ des documents 11 (événements), 14 (notification = réveil, jamais une commande
 
 ## 17.2 Versions publiées (hub)
 
-`POST /api/v1/updates/releases` (admin, `multipart/form-data` ou corps binaire + en-têtes) :
-`version` (semver), `edition` (`station`, `master`), `arch` (`aarch64-musl`, `armv7-musl`,
-`x86_64-musl`), `notes` (≤ 8 Kio), le fichier. Le hub range le binaire sous
-`HUB_UPDATES_DIR/<edition>/<version>/<arch>/rtkc-station`, calcule le SHA-256, signe le
-**manifeste** et refuse un doublon (version + édition + architecture).
+L'administrateur dépose l'exécutable ELF dans le corps de
+`POST /api/v1/updates/releases/upload`. Il indique `X-Version`, `X-Edition` (`station`),
+`X-Arch` et, s'il le souhaite, `X-Notes`. L'en-tête `X-Project-Manifest` contient
+le fichier officiel `*.manifest.json` encodé en base64 standard avec bourrage
+(6 144 octets au maximum avant encodage). Ce document contient `manifest` et `signature`.
 
-Manifeste signé (ce que la station vérifie, octets canoniques = JSON compact, clés triées) :
+Le hub vérifie la signature Ed25519 du projet avec la clé de publication de la Station.
+Il compare l'édition, l'architecture, la version, la taille et l'empreinte SHA-256
+du binaire. Sans preuve officielle concordante, le dépôt est refusé. Les anciens
+dépôts restent consultables. Seules les versions vérifiées sont proposées aux bases.
+L'installation manuelle sur place garde ses propres règles.
+
+Le hub ajoute le document complet sous `project` dans son propre manifeste et signe
+l'ensemble avec sa clé. Chacune des deux signatures porte sur le JSON compact de son
+manifeste avec les clés triées. Exemple abrégé du manifeste du hub :
 
 ```json
 {"edition":"station","arch":"aarch64-musl","version":"0.6.0","size":9123456,
- "sha256":"…","published_at_utc":"2026-11-04T12:00:00Z","hub_instance_id":"8f0c…"}
+ "sha256":"…","published_at_utc":"2026-11-04T12:00:00Z","hub_instance_id":"8f0c…",
+ "project":{"manifest":{"version":"0.6.0","…":"…"},"signature":"ed25519:…"}}
 ```
 
-`GET /api/v1/updates/releases` (opérateur) : liste ; `DELETE …/releases/{id}` (admin, refusé si un
-plan actif la vise). La clé publique du hub : `GET /api/v1/meta` → `"update_signing_key":
-"ed25519:<base64>"` ; la station l'**épingle** à la première lecture (ou l'opérateur la lui donne
-dans `station.toml`), et refuse une clé différente sauf rotation annoncée par `update_key_rotation`
-(déclaration signée par l'ancienne clé : § 17.7 bis, côté hub le 7/11).
+`GET /api/v1/updates/releases` (opérateur) renvoie la liste. Le champ facultatif
+`official` de chaque version indique si la preuve du projet correspond au fichier.
+Le booléen `receiver_firmware` indique si le hub autorise les micrologiciels (document 18).
+
+Avec `?preview=true`, le champ facultatif `preview` donne le `release_id` de la première
+version officielle de la liste et les `stations` envisagées. Il vaut `null` si aucune
+version ne convient. Chaque ligne donne le point de montage (`mountpoint`), le réseau
+(`network`), la version et l'architecture connues (`version`, `arch`), la voie observée
+(`path` vaut `tunnel`, `https`, `outside` ou `unknown`) et la décision (`eligible`, `reason`).
+Seul le motif `ready` autorise la sélection. Les motifs `pending`, `vpn_required`,
+`edition`, `architecture` et `current` signalent respectivement un contact à attendre,
+un tunnel nécessaire, une édition ou une architecture différente et une version déjà
+installée ou plus récente. Le dernier contact authentifié avec le service de mise à jour
+reste en mémoire moins de vingt minutes. Il peut disparaître plus tôt en cas de
+redémarrage ou de remplacement dans le cache. Le hub vérifie de nouveau le choix à la
+création du plan et contrôle le transport à chaque requête.
+
+`DELETE …/releases/{id}` (admin) refuse une version visée par un plan actif.
+La Station utilise la clé du hub épinglée dans `station.toml`. Le champ
+`update_signing_key` de `GET /api/v1/meta` donne sa valeur publique.
+La rotation suit les déclarations de `update_key_rotations` (§ 17.7 bis).
 
 Mise à jour manuelle (page de la Station, hors plan) : `GET …/releases/{id}/binary` et
 `GET …/releases/{id}/signed.json` (opérateur, en pièce jointe) donnent le binaire et
@@ -60,8 +85,10 @@ Mise à jour manuelle (page de la Station, hors plan) : `GET …/releases/{id}/b
  "window_min": 120, "jitter_min": 15, "max_failures": 2, "pause_on_failure": true}
 ```
 
-- `select` : union des critères, limitée aux bases **actives ou dégradées** dont la station a
-  déclaré une édition et une architecture (document 12, `software`) compatibles avec la version.
+- `select` réunit les critères. Le hub retient les bases locales **actives ou dégradées**
+  joignables selon le § 17.2. Il compare les caractéristiques connues de la Station
+  (annonce HTTPS ou document 12, `software`) avec la version choisie. La Station contrôle
+  toujours elle-même la compatibilité avant le téléchargement.
 - `batches` : parts cumulées (`share`) de l'effectif trié par point de montage (stable) ou listes
   explicites (`mountpoints`) ; `min` : effectif minimal du lot (canari). Chaque station reçoit
   `not_before = at_utc + aléa(0, jitter_min)` et `not_after = not_before + window_min`.
@@ -102,7 +129,7 @@ normale. `GET /api/v1/station/update/{id}/binary` : le binaire (jeton de station
 
 1. Hors fenêtre : rien. Dans la fenêtre, **préconditions** : chaîne en service depuis plus de
    5 min (pas en pleine reprise), pas de mise à jour en cours, espace disque ≥ 3 × la taille,
-   version différente de la courante, édition et architecture égales aux siennes, horloge
+   version strictement plus récente que la courante, édition et architecture égales aux siennes, horloge
    synchronisée. Sinon `skipped` avec la raison (relu au prochain passage dans la fenêtre).
 2. **Téléchargement** dans `bin/<version>/` (reprise par `Range`), **vérification** taille,
    SHA-256, signature du manifeste avec la clé épinglée, et cohérence manifeste ↔ annonce.
@@ -158,21 +185,27 @@ Les erreurs techniques détaillées passent par le document 15 (`code` : `update
 - Le service systemd reste durci : seul `/var/lib/rtkc-station` est inscriptible ; le lanceur
   et `install.sh` sont à root, le service n'y touche pas.
 - Journal côté hub : qui a publié, qui a planifié, chaque rapport ; côté station : `bin/history/`.
-- **Tunnel obligatoire** : les trois routes de mise à jour
-  (`GET /station/update`, `GET /station/update/{id}/binary`, `POST /station/update/report`) ne
-  répondent qu'à une connexion venant du tunnel WireGuard du hub (`WG_SUBNET`, 10.88.0.x par
-  défaut) ou de la boucle locale ; ailleurs, `403 vpn_required`, même avec un jeton valide et en
-  HTTPS. L'adresse examinée est celle de la connexion (jamais un en-tête de mandataire). Une
-  station reliée au hub sans tunnel garde les lectures ordinaires et les événements, mais ne reçoit
-  aucun plan ni binaire. `HUB_UPDATES_VPN=off` lève la garde (essais seulement). En conteneur, la
-  publication de port Docker conserve l'adresse source des connexions venant du tunnel.
+- **Programme de la Station.** La Station vérifie la signature du hub avec sa clé épinglée,
+  puis la signature du projet avec sa clé de publication embarquée. Elle exige les cinq mêmes
+  valeurs dans les deux manifestes et dans l'annonce. Ces contrôles s'appliquent aussi dans
+  le tunnel, avant tout téléchargement. La version doit être strictement plus récente.
+  La taille et l'empreinte sont contrôlées à nouveau sur le fichier reçu.
+- **Transport.** Sur HTTPS, une Station qui vérifie les deux signatures annonce
+  `X-Station-Update: project-v1/1.0.0/x86_64-gnu` (version installée et architecture)
+  sur chaque requête du programme (`GET /station/update`, `GET /station/update/{id}/binary`,
+  `POST /station/update/{id}/report`). Hors tunnel, le hub exige à la fois une connexion TLS,
+  cette capacité et une version stable au moins égale à 1.0.0. La version seule ne suffit pas.
+  Les anciennes Stations gardent le tunnel WireGuard. La boucle locale reste disponible
+  pour les essais. L'adresse et le transport proviennent de la connexion.
+  Sans la voie requise, le hub répond `403 vpn_required`. Le micrologiciel du récepteur
+  garde son circuit distinct ([contrat 18](18-firmware-recepteurs.md)).
 
 ## 17.7 bis Changement de la clé de publication
 
-Côté hub (7/11) : `POST /api/v1/updates/signing-key/rotate` (administrateur, double
-authentification ; corps `{"reason": "…", "force": true}`). **Tant que la Station ne suit pas la
-chaîne, `force` est exigé (409 sinon)** : chaque station dont la clé est épinglée refuse les
-ordres et les mises à jour jusqu'à ce qu'elle reçoive la nouvelle clé à la main. La nouvelle clé
+L'administrateur confirme le changement par `POST /api/v1/updates/signing-key/rotate`
+avec double authentification et le corps `{"reason": "…", "force": true}`.
+La confirmation explicite reste obligatoire (409 si elle manque).
+La nouvelle clé
 est d'abord préparée (`signing.key.new-*`), la déclaration enregistrée, puis seulement la clé
 mise en service ; après un arrêt entre les deux, le démarrage suivant la met en service. Le hub crée une nouvelle clé, garde
 l'ancienne à part (`signing.key.prev-<horodatage>`, reprise par la sauvegarde chiffrée), re-signe
@@ -192,14 +225,15 @@ signée (octets canoniques du `statement`, comme le manifeste) par l'**ancienne*
 - comme événement `update_key_rotation` (`warning`, document 11) à chaque base non archivée,
   `data` = la déclaration.
 
-Ce que fait la station (à réaliser côté Station) : quand une signature échoue avec sa clé
-épinglée, ou à l'événement, elle relit la chaîne de `/meta` et la suit **de proche en proche
-depuis sa clé épinglée** : une déclaration n'est retenue que si son `old_key` est la clé courante,
-si ses deux signatures sont valables et si `kind` est `rtkc-update-key-rotation` ; la clé
-courante devient alors `new_key`. `hub_instance_id` est seulement informatif : il change à chaque
-restauration de la base (document 4), alors que la chaîne des clés, elle, continue. Au bout de la chaîne, la station réécrit sa clé épinglée
-(`[hub] update_signing_key`, ou `[station]` pour l'envoi manuel) et le note dans son journal.
-Une clé qui n'est pas reliée à la clé épinglée n'est jamais acceptée.
+Depuis la version **1.0.0-rc.1**, une Station qui dispose déjà de la clé du hub
+lit la chaîne dans `/meta` et la vérifie de proche en proche. Pour chaque changement,
+`old_key` doit correspondre à la clé courante, les deux signatures doivent être valables
+et `kind` doit valoir `rtkc-update-key-rotation`. La Station adopte alors `new_key`.
+Elle attend la fin des opérations en cours avant d'enregistrer la nouvelle clé
+`update_signing_key` du bloc `[[hub]]` et de demander un redémarrage (code 76).
+Une clé sans lien vérifiable avec la clé épinglée est refusée. Une ancienne version
+qui ne suit pas la chaîne demande une intervention sur place. La clé de l'envoi manuel
+dans `[station]` reste distincte.
 
 Limite : la déclaration protège un changement **prévu** (migration, durée de vie). Une clé
 **compromise** peut aussi signer une déclaration vers la clé d'un attaquant : dans ce cas, la

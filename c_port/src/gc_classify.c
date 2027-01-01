@@ -1,14 +1,13 @@
 /* Port de `classify.rs` (fonction `family`). */
 #include "gnss_codec/gc_classify.h"
 
-#include "gnss_codec/gc_msm.h"
 #include "gnss_codec/gc_ssr.h"
 
 gc_family gc_family_of(uint16_t t)
 {
-    if (gc_msm_kind(t, nullptr, nullptr) == GC_OK) return GC_FAMILY_MSM;
+    if (gc_type_msm(t)) return GC_FAMILY_MSM;
     if (gc_rtcm_ssr_kind(t, nullptr, nullptr) == GC_OK) return GC_FAMILY_SSR;
-    if ((t >= 1001 && t <= 1004) || (t >= 1009 && t <= 1012)) return GC_FAMILY_LEGACY_OBS;
+    if (gc_type_legacy_obs(t)) return GC_FAMILY_LEGACY_OBS;
     if ((t >= 1005 && t <= 1008) || t == 1033) return GC_FAMILY_STATION;
     if (t == 1019 || t == 1020 || t == 1041 || t == 1042 || t == 1044 || t == 1045 || t == 1046)
         return GC_FAMILY_EPHEMERIS;

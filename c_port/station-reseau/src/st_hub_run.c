@@ -4,6 +4,7 @@
  * Voir st_hub_run.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
+#include "station/st_update.h"
 #include "station/st_hub_run.h"
 #include "station/st_horloge.h"
 
@@ -603,6 +604,19 @@ static void call_done(void *ctx, st_http_result *r)
     cb(arg, status, val, e);
 }
 
+/* Seul le programme annonce la double signature. Le micrologiciel garde son propre circuit. */
+static bool programme_https(const char *url, const char *path, char annonce[128])
+{
+    static const char route[] = "/api/v1/station/update";
+    if (strncmp(url, "https://", 8) || strncmp(path, route, sizeof route - 1) ||
+        (path[sizeof route - 1] && path[sizeof route - 1] != '/'))
+        return false;
+    char arch[32];
+    (void)st_upd_identity(false, arch);
+    int n = snprintf(annonce, 128, "project-v1/%s/%s", ST_VERSION, arch);
+    return n > 0 && n < 128;
+}
+
 /* `call(method, path, body, headers, timeout)` : cb appelé plus tard (ou tout de suite si le
  * chemin est refusé). */
 int st_hub_call(st_hub_client *c, const char *method, const char *path, const sj *body, const st_kv *extra,
@@ -628,6 +642,9 @@ int st_hub_call(st_hub_client *c, const char *method, const char *path, const sj
     size_t nh = 0;
     h[nh++] = (st_kv){"authorization", auth.s ? auth.s : ""};
     h[nh++] = (st_kv){"accept", "application/json"};
+    char annonce[128];
+    if (programme_https(url.s, path, annonce))
+        h[nh++] = (st_kv){"x-station-update", annonce};
     for (size_t i = 0; i < nextra && nh < 7; i++) h[nh++] = extra[i];
     if (body) {
         sj_write(&js, body);
@@ -1501,6 +1518,14 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
         if (k == 7 && !fleet) continue;
         int64_t d = l->due_set[k] ? l->next_due[k] : 0;
         if (d > now) continue;
+        /* Après lecture de la clé dans /meta, annoncer la compatibilité HTTPS même
+         * si le Hub n’a encore aucune observation. Respecter ensuite la cadence
+         * normale et tous les délais de reprise. */
+        if (!l->due_set[k] && !strcmp(CAD[k].name, "update") && l->upd && l->cfg->update_signing_key &&
+            !strncmp(mj_hub_origin(l), "https://", 8)) {
+            best = k;
+            break;
+        }
         if (best < 0 || d < bd) {
             best = k;
             bd = d;
@@ -2273,9 +2298,12 @@ void mj_hub_get_bytes(st_hub_link *l, const char *path, uint64_t from, uint64_t 
     }
     mj_get *g = calloc(1, sizeof *g);
     st_ds_printf(&auth, "Bearer %s", l->client->token);
-    st_kv h[2];
+    st_kv h[3];
     size_t nh = 0;
     h[nh++] = (st_kv){"authorization", auth.s ? auth.s : ""};
+    char annonce[128];
+    if (programme_https(url.s, path, annonce))
+        h[nh++] = (st_kv){"x-station-update", annonce};
     if (from > 0) {
         st_ds_printf(&range, "bytes=%llu-", (unsigned long long)from);
         h[nh++] = (st_kv){"range", range.s};

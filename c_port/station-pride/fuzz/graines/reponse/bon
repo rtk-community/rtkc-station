@@ -1,0 +1,1 @@
+{"version": 1, "id": "essai", "code": "ok", "jour": "2026-12-06", "antenne": "TRM57971.00     NONE", "hauteur_m": 2.0431, "ecef_m": [4231162.779, -332746.923, 4745130.681], "point": "repere_sol", "repere": "ITRF2020", "debut_mjd": 61380.0, "fin_mjd": 61380.9, "gps_seul": false, "sans_maree": false, "sans_radome": false}

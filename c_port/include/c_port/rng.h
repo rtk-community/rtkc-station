@@ -1,4 +1,7 @@
 /*
+ * Porté du projet Rand : Copyright 2018 Developers of the Rand project, Copyright (c) 2014 The Rust
+ * Project Developers. Pris sous licence MIT : texte complet dans THIRD_PARTY.md.
+ *
  * Générateur aléatoire reproductible identique, au bit près, à celui de gnss-engine :
  * `rand 0.8` (`StdRng` = ChaCha12 de `rand_chacha 0.3`, tampon de 4 blocs de `rand_core 0.6`),
  * `SeedableRng::seed_from_u64` (PCG32), et les lois utilisées : `gen::<u32/u64/f64>()`,

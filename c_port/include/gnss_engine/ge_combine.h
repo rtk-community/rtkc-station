@@ -13,7 +13,12 @@
 #include "gnss_engine/ge_rinexqc.h"
 #include "gnss_engine/ge_ssr.h"
 
+/* Écart (s) entre les deux instants où chaque source est évaluée, pour les vitesses des corrections. */
 #define GE_RATE_DT 10.0
+
+/* Âge maximal d'une correction que la combinaison emploie : elle doit rester valable au second instant. `max_age` :
+ * limite du magasin (ge_ssr_options). Le choix des sources (choix_ssr.h) suit la même limite. */
+static inline double ge_combine_max_age(double max_age) { return max_age - GE_RATE_DT; }
 
 typedef struct {
     double max_clock_dev_m, max_orbit_dev_m;
