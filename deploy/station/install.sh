@@ -33,6 +33,8 @@
 #   --device <chemin>          récepteur principal (défaut : /dev/serial/by-id/… retrouvé d'après
 #                              RTKBase) ; <identité>=<chemin> pour un autre récepteur du fork
 #                              multi-récepteurs (répétable)
+#   --settings <fichier>       avec --replace-rtkbase, choisir le settings.conf de RTKBase
+#                              (fichier ordinaire de 4 Mio au plus, sans lien)
 #   --rtcm-ready <identités>   récepteurs passés en sortie RTCM 3 par profil (main,usb_…, ou all)
 #   --listen <ip:port>         interface de la station (défaut 0.0.0.0:8080) ; avec
 #                              --replace-rtkbase, écrite dans la configuration reprise
@@ -275,6 +277,7 @@ paquet_publie() {
 # --- signature de publication : fin ---
 
 ARCHIVE=""; EDITION=""; VERSION=""; BINARY=""; FROM_SOURCE=0; DEVICE=""; DEVICES=(); RTCM_READY=""; LISTEN="0.0.0.0:8080"
+FICHIER_RTKBASE=""
 YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0; IMAGE=0; NO_FW=0; SANS_PRIDE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -305,6 +308,7 @@ while [ $# -gt 0 ]; do
     --sans-pare-feu) NO_FW=1 ;;
     --image) IMAGE=1; YES=1 ;;
     --replace-rtkbase) ACTION=replace ;;
+    --settings) FICHIER_RTKBASE="${2:?}"; shift ;;
     --rollback) ACTION=rollback ;;
     --uninstall) ACTION=uninstall ;;
     --purge) PURGE=1 ;;
@@ -313,6 +317,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ -n "$FICHIER_RTKBASE" ] && [ "$ACTION" != replace ]; then
+  die "--settings demande --replace-rtkbase"
+fi
 
 # --verifier : contrôle d'un paquet publié déjà téléchargé. Rien n'est installé ni modifié.
 if [ "$ACTION" = verifier ]; then
@@ -773,18 +781,32 @@ fi
 if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
 # Avant toute installation ou reprise : l’écoute automatique d’une Station
 # sans chaîne ne doit pas se disputer le port série avec RTKBase.
+# RTKBase entier en service : rendu par --rollback, ou tous ses services relevés rallumés à la main.
+# Un seul service rallumé (sa page web) laisse RTKBase remplacé : la Station se met à jour, et
+# --replace-rtkbase serait refusé lui aussi.
+rtkbase_entier_de_retour() {
+  local s
+  [ ! -e "$(dirname -- "$1")/rendu" ] || return 0
+  [ -s "$1" ] || return 1
+  while IFS= read -r s || [ -n "$s" ]; do
+    [ -z "$s" ] || rtkbase_en_service "$s" || return 1
+  done < "$1"
+}
 station_neuve_controler() {
-  local u etc="$ETC" compte="$COMPTE"
+  local u etc="$ETC" compte="$COMPTE" releve="$STATE"
   for u in $RTKBASE_UNITS; do
     rtkbase_en_service "$u" || continue
     if [ "$SANS_REPRISE" = 0 ] && ancienne_station_presente; then
-      etc="$A_ETC"; compte="$A_COMPTE"
+      etc="$A_ETC"; compte="$A_COMPTE"; releve="$A_STATE_DIR/services.before"
+    fi
+    if rtkbase_entier_de_retour "$releve"; then
+      die "RTKBase est de nouveau en service ($u). Pour le remplacer : sudo bash $0 --replace-rtkbase"
     fi
     if [ ! -L "$etc" ] && [ -f "$etc/station.toml" ] && runuser -u "$compte" -- sh -eu -c '
       [ ! -L "$1" ] && [ -f "$1" ] &&
         grep -qsE "^[[:space:]]*\[\[[[:space:]]*pipeline[[:space:]]*\]\]" "$1"
     ' sh "$etc/station.toml"; then
-      break
+      continue
     fi
     die "Le service RTKBase $u est actif ou activé au démarrage. Installation arrêtée avant toute modification.
     Pour remplacer RTKBase : sudo bash $0 --replace-rtkbase"
@@ -838,38 +860,81 @@ if [ -e "$STATE" ] || [ -L "$STATE" ]; then
     && [ "$(stat -c %u -- "$STATE")" = 0 ] || die "relevé de services non sûr"
 fi
 
+# Les unités du Hub portent les mêmes noms. Seule la configuration
+# attribuée à cette Station permet de toucher au pare-feu commun.
+retirer_pare_feu_station() {
+  local prefixe=/etc/systemd/system/rtkc-pare-feu outil=/usr/local/sbin/rtkc-pare-feu
+  [ -e "$prefixe-config.path" ] || return 0
+  if [ -d /opt/rtkc-hub ] || [ -e /etc/systemd/system/rtkc-hub.service ] ||
+     ! grep -Fxq -- "PathChanged=$ETC/station.toml" "$prefixe-config.path" ||
+     ! grep -Fq -- " --station $ETC/station.toml " "$prefixe-config.service" ||
+     ! grep -Fq -- " --station $ETC/station.toml " "$prefixe-surveiller.service"; then
+    warn "Pare-feu conservé pour le Hub ou une autre installation. Vérifier ses règles."
+    return 0
+  fi
+  # Empêcher la régénération avant d'arrêter le service qui charge les règles.
+  systemctl disable --now rtkc-pare-feu-config.path rtkc-pare-feu-surveiller.timer || return 1
+  systemctl stop rtkc-pare-feu-config.service rtkc-pare-feu-surveiller.service || return 1
+  systemctl disable --now rtkc-pare-feu.service || return 1
+  if command -v nft >/dev/null; then
+    # Outil absent : rien à couper si la table n'est pas chargée, vérifié juste après.
+    if [ -x "$outil" ]; then "$outil" couper || return 1; fi
+    local tables
+    tables=$(nft list tables) || return 1
+    if grep -Fxq 'table inet rtkc' <<< "$tables"; then return 1; fi
+  elif [ -s /etc/rtkc/pare-feu.nft ]; then
+    warn "Impossible de vérifier les règles sans nftables."
+    return 1
+  fi
+  if [ "$ACTION" = uninstall ]; then
+    rm -f -- "$prefixe.service" "$prefixe-config.path" "$prefixe-config.service" \
+      "$prefixe-surveiller.timer" "$prefixe-surveiller.service" "$outil" /etc/rtkc/pare-feu.nft || return 1
+  fi
+  say "Pare-feu de la Station retiré. Vérifiez la protection des services qui restent."
+}
+
 # --- Retour à RTKBase -------------------------------------------------------------------------
 rollback() {
-  local manquants=""
+  local manquants="" u refus="Retour à RTKBase impossible : relevé absent, vide ou invalide ($STATE). Station inchangée.
+    Pour revenir à une autre version de la Station, utilisez son script : sudo bash install.sh --version <ancienne>"
+  local -a services=()
+  [ -s "$STATE" ] || die "$refus"
+  # Valider tout le relevé avant le premier arrêt. Utiliser ensuite cette même liste.
+  while IFS= read -r u || [ -n "$u" ]; do
+    [ -n "$u" ] || continue
+    [[ "$u" != *[[:space:]]* ]] || die "$refus"
+    case " $RTKBASE_UNITS " in *" $u "*) services+=("$u") ;; *) die "service inconnu dans le relevé
+    $refus" ;; esac
+  done < "$STATE"
+  [ "${#services[@]}" -gt 0 ] || die "$refus"
   say "Retour à RTKBase"
   systemctl disable --now rtkc-station 2>/dev/null || true
-  if [ -s "$STATE" ]; then
-    while read -r u; do
-      [ -n "$u" ] || continue
-      case " $RTKBASE_UNITS " in *" $u "*) ;; *) die "service inconnu dans le relevé" ;; esac
-      if systemctl enable --now "$u" 2>/dev/null; then
-        echo "  $u relancé"
-      else
-        manquants="$manquants $u"; warn "$u : relance impossible"
-      fi
-    done < "$STATE"
-    # Tout est relancé : l'exploitant reprend la main sur ces services, et une nouvelle reprise est
-    # permise même s'il en arrête un ensuite. Le relevé, lui, reste.
-    if [ -z "$manquants" ]; then
-      : > "$RENDU"
+  if systemctl is-active --quiet rtkc-station; then
+    die "Station encore active : arrêt nécessaire avant de relancer RTKBase."
+  fi
+  local protection=0
+  retirer_pare_feu_station || protection=1
+  for u in "${services[@]}"; do
+    if systemctl enable --now "$u" 2>/dev/null; then
+      echo "  $u relancé"
     else
-      warn "retour incomplet, services non relancés :$manquants
+      manquants="$manquants $u"; warn "$u : relance impossible"
+    fi
+  done
+  if [ -n "$manquants" ]; then
+    warn "retour incomplet, services non relancés :$manquants
     Les réparer (sudo systemctl unmask <service> s'il est masqué), puis : sudo bash $0 --rollback
     S'il n'existe plus : retirer sa ligne de $STATE, puis : sudo bash $0 --rollback"
-    fi
-  else
-    warn "aucun relevé des services RTKBase ($STATE) : les relancer à la main"
+    return 1
   fi
+  : > "$RENDU"
+  [ "$protection" = 0 ] || die "RTKBase relancé, mais le retrait du pare-feu reste à vérifier."
 }
 if [ "$ACTION" = rollback ]; then rollback; exit 0; fi
 
 if [ "$ACTION" = uninstall ]; then
   say "Désinstallation de Station de RTK Community"
+  retirer_pare_feu_station || die "Retrait du pare-feu incomplet. Vérifiez les règles avant de relancer la désinstallation."
   systemctl disable --now rtkc-station 2>/dev/null || true
   systemctl disable --now rtkc-station-power.path rtkc-station-power.service 2>/dev/null || true
   systemctl disable --now rtkc-station-os.path rtkc-station-os.service 2>/dev/null || true
@@ -891,10 +956,13 @@ if [ "$ACTION" = uninstall ]; then
   systemctl daemon-reload
   if [ "$PURGE" = 1 ]; then
     confirm "Effacer aussi $ETC (configuration, mots de passe) et $VAR ?" && rm -rf "$ETC" "$VAR" /var/lib/rtkc-station-os
+    echo "  Le compte rtkc est conservé, ainsi que $VAR-reprise et $STATE_DIR s'ils existent."
   else
     echo "  configuration gardée dans $ETC (--purge pour l'effacer)"
   fi
-  [ -s "$STATE" ] && warn "RTKBase avait été remplacé : sudo bash $0 --rollback pour le relancer"
+  if [ -s "$STATE" ] && [ ! -e "$RENDU" ]; then
+    warn "Pour relancer RTKBase, lancez sudo bash $0 --rollback"
+  fi
   exit 0
 fi
 
@@ -1051,6 +1119,77 @@ $(commandes_version "$VERSION")"
   fi
 fi
 # --- outil du pare-feu : fin ---
+# Valider la source une fois, avant toute modification. Le port et l'import
+# doivent venir des mêmes octets, même si le fichier original change.
+preparer_reglages_rtkbase() {
+  local source="$FICHIER_RTKBASE"
+  if [ -z "$source" ]; then
+    for source in /home/*/rtkbase/settings.conf /opt/rtkbase/settings.conf /usr/local/rtkbase/settings.conf /root/rtkbase/settings.conf; do
+      if [ -f "$source" ]; then break; fi
+    done
+  fi
+  SETTINGS="$TMP/settings.conf"
+  if ! python3 -I - "$source" "$SETTINGS" <<'PY'
+import os
+from pathlib import Path
+import stat
+import sys
+
+# ST_CONFIG_MAX_BYTES, comme le lecteur de la Station.
+limite = 4 * 1024 * 1024
+def copier(dossier, nom, cible):
+    # N'ouvrir que des fichiers ordinaires. Vérifier de nouveau le descripteur obtenu.
+    if not stat.S_ISREG(os.stat(nom, dir_fd=dossier, follow_symlinks=False).st_mode):
+        sys.exit(1)
+    fd = os.open(nom, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dossier)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limite:
+        sys.exit(1)
+    with os.fdopen(fd, "rb") as f:
+        contenu = f.read(limite + 1)
+    if len(contenu) != info.st_size:
+        sys.exit(1)
+    with cible.open("xb") as copie:
+        copie.write(contenu)
+
+try:
+    os.umask(0o077)
+    chemin, cible = map(Path, sys.argv[1:])
+    dossier = os.open(chemin.anchor or ".", os.O_DIRECTORY)
+    parents = chemin.parent.parts[1:] if chemin.anchor else chemin.parent.parts
+    for partie in parents:
+        suivant = os.open(partie, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dossier)
+        os.close(dossier)
+        dossier = suivant
+    copier(dossier, chemin.name, cible)
+    # L'importeur cherche aussi les profils Septentrio voisins de settings.conf.
+    # Garder leurs noms pour la priorité de version. Même plafond de 128 entrées.
+    try:
+        profils = os.open("receiver_cfg", os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dossier)
+    except FileNotFoundError:
+        pass
+    else:
+        rep = cible.parent / "receiver_cfg"
+        with os.scandir(profils) as fichiers:
+            for i, entree in enumerate(fichiers):
+                if i >= 128:
+                    sys.exit("Trop de fichiers dans receiver_cfg (128 au plus).")
+                nom = entree.name.lower()
+                if nom.startswith("septentrio") and nom.endswith(".cfg"):
+                    rep.mkdir(exist_ok=True)
+                    copier(profils, entree.name, rep / entree.name)
+        os.close(profils)
+    os.close(dossier)
+except OSError:
+    sys.exit(1)
+PY
+  then
+    die "settings.conf ou profil Septentrio illisible. Vérifiez le chemin de --settings et les profils de receiver_cfg (fichiers ordinaires de 4 Mio au plus, sans lien). RTKBase reste en service."
+  fi
+  say "Reprise de RTKBase : $source"
+}
+if [ "$ACTION" = replace ]; then preparer_reglages_rtkbase; fi
+
 # Premier changement sur la machine : tout refus ci-dessus la laisse comme elle était.
 ancienne_station_reprendre
 install -d -m 0700 -o root -g root "$STATE_DIR"
@@ -1124,12 +1263,6 @@ antennes_igs() {
 antennes_igs
 
 # --- 4. Reprise de RTKBase ----------------------------------------------------------------------
-find_settings() {
-  for f in /home/*/rtkbase/settings.conf /opt/rtkbase/settings.conf /usr/local/rtkbase/settings.conf /root/rtkbase/settings.conf; do
-    [ -f "$f" ] && { echo "$f"; return 0; }
-  done
-  return 1
-}
 # Chemin stable (/dev/serial/by-id/…) d'un port nommé ttyUSB0, ttyACM0…
 stable_device() {
   local dev="/dev/${1#/dev/}" l
@@ -1140,25 +1273,37 @@ stable_device() {
 }
 
 if [ "$ACTION" = replace ]; then
-  SETTINGS="$(find_settings)" || die "settings.conf de RTKBase introuvable"
-  say "Reprise de RTKBase : $SETTINGS"
   enabled="$(rtkbase_sorties)"
   if [ -z "$DEVICE" ]; then
     com="$(sed -n "s/^com_port=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$SETTINGS" | head -1)"
     [ -n "$com" ] && DEVICE="$(stable_device "$com")"
   fi
-  args=(--config "$ETC/station.toml" --import-rtkbase "$SETTINGS" --enabled "$enabled")
+  args=(--enabled "$enabled")
   [ -n "$DEVICE" ] && args+=(--device "$DEVICE")
   for d in ${DEVICES[@]+"${DEVICES[@]}"}; do args+=(--device "$d"); done
   [ -n "$RTCM_READY" ] && args+=(--rtcm-ready "$RTCM_READY")
   [ -f "$ETC/station.toml" ] && args+=(--replace)
   [ "$FORCE" = 1 ] && args+=(--force)
-  # Import only with the service identity: no privileged write into service-owned paths.
-  runuser -u rtkc -- test -r "$SETTINGS" \
-    || die "source illisible par rtkc : fournir une copie privée lisible pour ce compte ; RTKBase reste en service"
-  rc=0; runuser -u rtkc -- "/usr/local/bin/$BIN" "${args[@]}" || rc=$?
-  [ "$rc" = 3 ] && die "le récepteur n'envoie pas encore du RTCM 3 : RTKBase reste en service (voir le message ci-dessus)"
-  [ "$rc" = 0 ] || die "reprise impossible : RTKBase reste en service"
+  # Le parent reste à root. Seul le compte du service peut lire la copie.
+  (
+    prive=$(mktemp -d -t reprise-rtkbase.XXXXXXXX)
+    trap 'rm -rf -- "${prive:?}"' EXIT
+    install -o rtkc -g rtkc -m 0600 "$SETTINGS" "$prive/settings.conf"
+    if [ -d "$TMP/receiver_cfg" ]; then
+      install -d -o root -g rtkc -m 0750 "$prive/receiver_cfg"
+      install -o rtkc -g rtkc -m 0600 "$TMP"/receiver_cfg/* "$prive/receiver_cfg/"
+    fi
+    install -d -o root -g rtkc -m 0750 "$prive"
+    SETTINGS="$prive/settings.conf"
+    args=(--config "$ETC/station.toml" --import-rtkbase "$SETTINGS" "${args[@]}")
+    # Import only with the service identity: no privileged write into service-owned paths.
+    runuser -u rtkc -- test -r "$SETTINGS" \
+      || die "copie temporaire illisible par rtkc. RTKBase reste en service"
+    rc=0; runuser -u rtkc -- "/usr/local/bin/$BIN" "${args[@]}" || rc=$?
+    [ "$rc" = 3 ] && die "le récepteur n'envoie pas encore du RTCM 3 : RTKBase reste en service (voir le message ci-dessus)"
+    [ "$rc" = 0 ] || die "reprise impossible : RTKBase reste en service"
+    echo
+  )
   # La configuration reprise n'a pas de table [api] : sans elle, la Station écoute sur 0.0.0.0:8080
   # (STATION_LISTEN ne vaut que pour la création du fichier). --listen y est donc écrit.
   if [ "$LISTEN" != 0.0.0.0:8080 ]; then
@@ -1167,7 +1312,6 @@ if [ "$ACTION" = replace ]; then
   fi
   runuser -u rtkc -- env STATION_CONFIG="$ETC/station.toml" "/usr/local/bin/$BIN" --check \
     || die "configuration reprise invalide : RTKBase reste en service"
-  echo
   confirm "Arrêter RTKBase (services désactivés, rien n'est désinstallé) et démarrer Station de RTK Community ?" \
     || { warn "RTKBase reste en service ; configuration de la station prête dans $ETC"; exit 0; }
   # Relevé complet et sur le disque AVANT le premier arrêt : une coupure en route laisse le retour
