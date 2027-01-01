@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* OSNMA en lecture seule (Galileo Open Service Navigation Message Authentication), fonction propre
- * au C, sans équivalent Rust (décision du propriétaire : lire l'état que le récepteur calcule
+ * au C, sans équivalent Rust (lire l'état que le récepteur calcule
  * lui-même, l'afficher, le transmettre au hub ; le Galileo HAS est rejeté).
  *
  * Rien n'est calculé ici : la Station lit le bloc d'état OSNMA que le récepteur Septentrio

@@ -6,7 +6,7 @@
 // carte des états sans donnée ; complements.py : lien_btn), passés par les mêmes règles (inks,
 // svgvars).
 //
-// Règle (décision D6 du 16/12/2026) : les textes et les valeurs sont ceux de la Station ; ce qu'elle
+// Règle : les textes et les valeurs sont ceux de la Station ; ce qu'elle
 // ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7). Les vérifications
 // viennent de GET /api/diagnostics (tâche du diagnostic, toutes les 30 s), les constats des agents
 // de GET /api/agents ; « Relancer le bilan » et « Lancer un test complet » demandent un bilan tout de

@@ -195,7 +195,7 @@ pub struct HubStatus {
 
 pub type HubHandle = Arc<Mutex<HubStatus>>;
 
-/// Cadences du document 7 (accord du 1/11), en secondes.
+/// Cadences du document 7, en secondes.
 const CADENCES: &[(&str, &str, u64)] = &[
     ("status", "/api/v1/station/status", 10),
     ("generations", "/api/v1/station/generations", 60),
@@ -204,7 +204,7 @@ const CADENCES: &[(&str, &str, u64)] = &[
     ("metadata", "/api/v1/station/metadata", 600),
     ("update", "/api/v1/station/update", 600),
     ("receiver_update", "/api/v1/station/receiver-update", 600),
-    // Contexte du réseau pour les agents (6/11) : lu seulement si le hub l'annonce dans
+    // Contexte du réseau pour les agents : lu seulement si le hub l'annonce dans
     // `status.features`.
     ("fleet_context", "/api/v1/station/fleet-context", 120),
 ];
@@ -248,7 +248,7 @@ pub struct Client {
     token: String,
 }
 
-/// Journal des échanges avec le hub (« je veux tout voir », 5/11) : chaque requête et réponse,
+/// Journal des échanges avec le hub : chaque requête et réponse,
 /// la plus récente en dernier, 400 au plus en mémoire ; jamais le jeton. Rendu par
 /// `GET /api/hub/exchanges`.
 pub static EXCHANGES: Mutex<VecDeque<Value>> = Mutex::new(VecDeque::new());

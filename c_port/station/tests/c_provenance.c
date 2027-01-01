@@ -456,7 +456,7 @@ static void c_exemple_un_recepteur(void)
     ge_ds_free(&t);
 }
 
-/* Décision du 16/12/2026 : plus de mode simple/pro, tout est pro d'origine. Ces contrôles tournent
+/* Plus de mode simple/pro, tout est pro d'origine. Ces contrôles tournent
  * SANS le mode hérité (comportement de production) ; les contrôles ci-dessus, eux, gardent le mode
  * hérité qui sert à la parité avec l'oracle Rust (qui applique encore simple/pro). */
 static void c_exemple_tout_pro(void)

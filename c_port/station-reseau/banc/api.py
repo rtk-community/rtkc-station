@@ -51,7 +51,7 @@ PORTS_RENDUS = set()
 def port_libre():
     """Port libre sur 127.0.0.1, jamais rendu deux fois dans un même banc : le noyau peut redonner
     un port qu'il vient de rendre, et deux ports égaux font refuser la configuration d'une station
-    (« port pris deux fois ») ou rendent vivant un port censé être mort (10/12/2026)."""
+    (« port pris deux fois ») ou rendent vivant un port censé être mort."""
     while True:
         s = socket.socket()
         s.bind(('127.0.0.1', 0))
@@ -1680,7 +1680,7 @@ def essai_port_entier():
 
 
 def tout_pro_c():
-    """Plus de mode simple/pro (16/12/2026), propre à la Station C : le Rust ne connaît pas ce
+    """Plus de mode simple/pro, propre à la Station C : le Rust ne connaît pas ce
     comportement. Vérifié sur la Station C seule : /api/settings dit « pro », sans carte du mode, et
     sans ajout automatique ; l'ancien réglage `mode_set` est refusé sans toucher au fichier ; un
     ancien station.toml avec `mode = "simple"` démarre et reste complet (pro)."""

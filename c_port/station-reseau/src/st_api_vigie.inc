@@ -302,7 +302,7 @@ static void vigie_identity(ctx_t *c, st_resp *out)
             o = nullptr;
         }
     }
-    /* Toutes les fonctions pour toutes les Stations (décision du 16/12/2026) : plus de champ `mode`,
+    /* Toutes les fonctions pour toutes les Stations : plus de champ `mode`,
      * 4 récepteurs au plus (`max_receivers`, posé par st_vigie_identity). Date d'installation du
      * programme : date de modification de l'exécutable (rien si elle est illisible). */
     struct stat sb;

@@ -7,11 +7,11 @@
 // contenu (Vigie.page) ; la coquille les relit à intervalle régulier, seulement quand l'onglet est
 // affiché, et ne redessine que ce qui a changé (rendu partiel, c_port/docs/station-vigie-rendu-partiel.md).
 //
-// Règle (décision D6 du 16/12/2026) : le dessin donne le design, les données sont celles de la
+// Règle : le dessin donne le design, les données sont celles de la
 // Station. Aucune valeur fictive des dessins n'est écrite ici.
 //
-// Toutes les fonctions sont offertes à toutes les Stations (décision du propriétaire du 16/12/2026 :
-// plus de mode simple ni pro), jusqu'à 4 récepteurs. Les sous-onglets « par récepteur » (Réglages,
+// Toutes les fonctions sont offertes à toutes les Stations (plus de mode simple ni pro), jusqu'à 4
+// récepteurs. Les sous-onglets « par récepteur » (Réglages,
 // Enregistrements) suivent les vraies chaînes de la Station.
 //
 // Le contenu n'est écrit que dans le bloc de la langue affichée (un seul élément par identifiant) ;
@@ -611,7 +611,7 @@ var Vigie = (function () {
   // Compteurs lus par les essais (Vigie.rendus) : rendus faits, relectures sans rendu (balisage
   // identique), nœuds remplacés par le dernier rendu et en tout, graphiques gardés pour plus tard.
   var rendus = { faits: 0, sautes: 0, remplaces: 0, total: 0, differes: 0 };
-  // Rendu partiel (plainte du propriétaire du 21/12/2026 : la page État se redessinait en entier à
+  // Rendu partiel (la page État se redessinait en entier à
   // chaque relecture) : le balisage neuf est accordé à la page affichée, nœud par nœud ; ce qui n'a pas
   // changé n'est pas touché (défilement, focus, saisie, volets ouverts, survol gardés). Une relecture
   // périodique au même balisage ne touche rien, pas même les branchements. Les graphiques (svg autres

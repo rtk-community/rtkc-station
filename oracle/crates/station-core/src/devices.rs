@@ -1,5 +1,5 @@
-//! Périphériques série branchés (7/11 ; le propriétaire : « je n'ai pas d'autre moyen de lire les
-//! périphériques USB ») : chaque nom stable de `/dev/serial/by-id`, avec ce que le noyau sait de
+//! Périphériques série branchés :
+//! chaque nom stable de `/dev/serial/by-id`, avec ce que le noyau sait de
 //! l'appareil USB (fabricant, produit, numéro de série, **port USB physique** `1-1.3`, vitesse), la
 //! chaîne qui l'utilise et ce qu'elle en reçoit, ou le résultat de la détection s'il est libre ;
 //! et les ports de la configuration qui ne sont plus branchés (chaîne à retirer ou récepteur à

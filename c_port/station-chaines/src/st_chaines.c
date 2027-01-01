@@ -62,7 +62,7 @@
 #include "st_releve.h"
 #include "../../station/src/st_util.h"
 
-/* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
+/* Agent NTRIP : nouveau nom dans le programme unique, ancien nom de l'oracle ailleurs. */
 #define AGENT st_prov_texte("NTRIP RtkcStation/" ST_VERSION, "NTRIP RTKCStation/" ST_VERSION)
 #define BTX_CAP 2048
 #define RAW_CAP 512

@@ -1,5 +1,4 @@
-//! Contrôle de position de l'antenne par la station elle-même, sans hub (comme le « Site Monitor »
-//! des serveurs de référence Leica et le moteur de mouvement rapide de Trimble Pivot).
+//! Contrôle de position de l'antenne par la station elle-même, sans hub.
 //!
 //! `[pipeline.monitor] reference = "<chaîne>"` : la station calcule chaque seconde la ligne de
 //! base RTK (`gnss_engine::baseline`, ambiguïtés fixées) entre le récepteur d'une autre chaîne (une

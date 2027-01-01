@@ -40,7 +40,7 @@ PORTS_RENDUS = set()
 def port_libre(hote='127.0.0.1'):
     """Port libre sur l'adresse donnée, jamais rendu deux fois dans un même banc : le noyau peut redonner
     un port qu'il vient de rendre, et deux ports égaux font refuser la configuration d'une station
-    (« port pris deux fois ») ou rendent vivant un port censé être mort (10/12/2026)."""
+    (« port pris deux fois ») ou rendent vivant un port censé être mort."""
     while True:
         s = socket.socket()
         s.bind((hote, 0))
@@ -484,7 +484,7 @@ def corps_qp(conv):
 
 
 def lien_vigie(nom, a, b, brut):
-    """Écart voulu, propre au C (16/12/2026) : le lien du courriel « mot
+    """Écart voulu, propre au C : le lien du courriel « mot
     de passe oublié » mène à la page Vigie de connexion (`/vigie/connexion.html#reinitialiser=`),
     qui prend le jeton, et non à l'ancienne interface (`/#reinitialiser=` du Rust). Vérifié ici sur
     le courriel du C (lien Vigie une fois, aucun lien vers l'ancienne interface, lignes du corps en
@@ -596,7 +596,7 @@ AGENT_RUST, AGENT_C = b'user-agent: RtkcStation/0.1.0\r\n', b'user-agent: RTKCSt
 
 
 def agent_http(a, b):
-    """Écart voulu du programme unique (décision du 17/12/2026 : tout renommer) : l'agent HTTP des
+    """Écart voulu du programme unique (tout renommer) : l'agent HTTP des
     requêtes sortantes est « RTKCStation/0.1.0 » en C, « RtkcStation/0.1.0 » dans le Rust.
     Rend (a, b', contrôles) : seulement pour une requête HTTP (pas une conversation SMTP) dont l'en-tête
     du Rust porte l'ancien agent. Contrôles : le Rust a exactement l'ancien agent, jamais le nouveau ;

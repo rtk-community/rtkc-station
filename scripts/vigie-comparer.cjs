@@ -15,7 +15,7 @@
 //                la place du hub (chemin exact, requête comprise), tout autre appel /api/ reçoit 404 ;
 //                « noms_propres » est appliqué à la maquette (langue mesurée, textes et attributs
 //                aria-label, title, alt) avant les mesures (protocole, amendé le 16/12/2026).
-//   (défaut)     version 2 du protocole (décision du 16/12/2026, outil relu, six amendements) ; --v1 : version 1
+//   (défaut)     version 2 du protocole (outil relu, six amendements) ; --v1 : version 1
 //                seule ; --v2 est encore accepté (sans effet) : C1 structure, C2 styles calculés,
 //                C3 mise en page, C4 écarts listés (champ « ecarts » du jeu : [{"selecteur": sélecteur CSS de
 //                la maquette, "critere": "C1"|"C2"|"C3", "raison": …, "decision": …}]), C5 partie ajoutée
@@ -51,7 +51,8 @@
 //                {"attendre": sélecteur}], faites sur la page (bloc de langue visible) après le réglage de
 //                l'affichage et avant toute mesure (et avant « muet »), dans chaque combinaison, comme un
 //                utilisateur ; la maquette n'est pas touchée.
-//   Huitième amendement de la Station (17/12) : dans une répétition fusionnée qui contient un interrupteur, le nombre de
+//   Huitième amendement de la Station : dans une répétition fusionnée qui contient un interrupteur, le
+//   nombre de
 //                lignes compte (différence C1 rattachée au premier élément de la répétition de la maquette).
 //   Affichage (amendement de l'outil, 16/12 soir) : thème et langue écrits dans le navigateur avant le
 //                chargement, sous les noms que garde le menu « Affichage », puis contrôlés (pas de clic dans
@@ -142,7 +143,7 @@ function args() {
   }
   if (a.v1 && a.v2) return null;
   if (a.publiques && a.telephone) return null; // une seule maquette aux deux largeurs
-  a.v2 = !a.v1; // version 2 par défaut depuis la relecture de l'outil (16/12/2026)
+  a.v2 = !a.v1; // version 2 par défaut depuis la relecture de l'outil
   return a.maquette && a.page ? a : null;
 }
 
@@ -255,7 +256,7 @@ async function verifierAffichage(page, theme, langue, quoi) {
   await page.waitForTimeout(150);
 }
 
-// Amendement de l'outil (17/12) : actions faites sur la page, dans le bloc de langue visible (fonction de
+// Amendement de l'outil : actions faites sur la page, dans le bloc de langue visible (fonction de
 // l'outil du hub, septième amendement, reprise telle quelle). Un sélecteur introuvable lève une erreur
 // (code 3, aucune mesure).
 async function agir(page, actions) {

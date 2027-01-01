@@ -45,7 +45,7 @@ PORTS_RENDUS = set()
 def port_libre():
     """Port libre sur 127.0.0.1, jamais rendu deux fois dans un même banc : le noyau peut redonner
     un port qu'il vient de rendre, et deux ports égaux font refuser la configuration d'une station
-    (« port pris deux fois ») ou rendent vivant un port censé être mort (10/12/2026)."""
+    (« port pris deux fois ») ou rendent vivant un port censé être mort."""
     while True:
         s = socket.socket()
         s.bind(('127.0.0.1', 0))
@@ -1125,7 +1125,7 @@ def masquer_port(t, port):
     return re.sub(r'(?<![0-9])(?<![0-9]\.)' + str(port) + r'(?![0-9])(?!\.[0-9])', '<port>', t)
 
 
-# Nom servi (décision du propriétaire du 17/12/2026 : tout renommer) : le programme unique C dit
+# Nom servi (tout renommer) : le programme unique C dit
 # « RTKC Station » là où le Rust dit « Station de RTK Community », ici seulement : `edition_name` de
 # /api/system, titre du rapport de diagnostic et sa ligne « Logiciel : ». Vérifié (Rust : ancien nom
 # exact, jamais le nouveau ; C : nouveau exact, jamais l'ancien ; autant de fois), puis le Rust est
@@ -1152,7 +1152,7 @@ def nom_servi(nom, r, c, cmp=None):
     return r
 
 
-# Noms des fichiers téléchargés (décision du propriétaire du 17/12/2026, « tout renommer ») : le
+# Noms des fichiers téléchargés (« tout renommer ») : le
 # programme unique écrit « rtkc-… » là où le Rust écrit « rtkc-… » (journaux, rapport). Vérifié
 # exactement (même en-tête, seul le nom change), puis ramené au Rust.
 FICHIERS = (('filename="diagnostic-rtkc-', 'filename="diagnostic-rtkc-'), ('filename="rtkc-', 'filename="rtkc-'))

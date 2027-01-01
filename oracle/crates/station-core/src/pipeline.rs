@@ -124,7 +124,7 @@ impl Processor {
         if matches!(t, 1005 | 1006) {
             self.last_receiver_pos_ms = now;
             if let (Some([x, y, z]), Some(mut p)) = (self.ecef, decode_1005(&payload)) {
-                // Contrôle de position (audit concurrence) : la position fixe du récepteur, s'il
+                // Contrôle de position : la position fixe du récepteur, s'il
                 // en a une, doit être celle de la station ; sinon la configuration du récepteur
                 // ou la coordonnée déclarée est fausse.
                 let has_fix = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt() > 1_000_000.0;

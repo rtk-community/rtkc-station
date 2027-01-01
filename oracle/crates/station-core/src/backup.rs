@@ -1,4 +1,4 @@
-//! Sauvegarde automatique de la station (jalon 10, demande du 4/11) : `station.toml`, `secrets/`,
+//! Sauvegarde automatique de la station (jalon 10) : `station.toml`, `secrets/`,
 //! journaux (`corrections.jsonl`, `firmware.jsonl`…), curseurs du hub, copies d'avant correction
 //! et sauvegardes de configuration des récepteurs, dans une archive `tar.gz` **chiffrée par age**
 //! vers les clés publiques du propriétaire (`recipients`). La station ne détient jamais la clé qui

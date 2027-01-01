@@ -534,7 +534,7 @@ pub fn msm_from_rtcm(
 /// suivent » à zéro) ou quand l'époque change.
 #[derive(Debug, Default)]
 pub struct EpochAssembler {
-    /// Époques ouvertes, une par identifiant de station (audit du 8/11 : avec une seule époque
+    /// Époques ouvertes, une par identifiant de station (avec une seule époque
     /// ouverte, des blocs entrelacés A1, B1, A2 coupaient la station A en deux époques au même
     /// instant, la seconde perdue par l'archive et le RINEX). Au plus [`MAX_OPEN`].
     open: Vec<EpochObs>,
@@ -676,7 +676,7 @@ fn rough_range_ms(code_m: f64) -> (f64, f64) {
 /// Taux de distance grossier du satellite (DF399, m/s entiers, ±8191) tiré du premier signal qui
 /// a un Doppler. Le taux fin de chaque signal (DF404, 0,0001 m/s sur 15 bits) ne couvre que
 /// ±1,6383 m/s, et rtcm-rs tronque sans erreur au-delà : sans taux grossier, chaque Doppler
-/// réel (des centaines de m/s) sortait faux (audit du 8/11).
+/// réel (des centaines de m/s) sortait faux.
 fn rough_rate(s: &SatObs, glo_channel: Option<i8>) -> Option<f64> {
     s.signals
         .iter()
@@ -1092,7 +1092,7 @@ mod tests {
     }
 
     /// Même époque répétée sans fin avec « d'autres suivent » (trame rejouée en boucle par une
-    /// source défaillante) : l'époque ouverte ne grossit pas (audit du 10/11 : elle gagnait un
+    /// source défaillante) : l'époque ouverte ne grossit pas (elle gagnait un
     /// signal par bloc, sans limite de mémoire).
     #[test]
     fn epoque_repetee_ne_grossit_pas() {
@@ -1156,7 +1156,7 @@ mod tests {
         assert_eq!(c.mixed_station_ids, 1);
     }
 
-    /// Blocs entrelacés A1, B1, A2 au même instant (audit du 8/11) : A reste une seule époque
+    /// Blocs entrelacés A1, B1, A2 au même instant : A reste une seule époque
     /// complète, B la sienne ; puis l'époque suivante de A clôt ce qui restait.
     #[test]
     fn stations_entrelacees_au_meme_instant() {

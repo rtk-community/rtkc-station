@@ -40,7 +40,7 @@
 #include "station/st_horloge.h"
 
 /* Nom montré pour un hub trouvé dont l'annonce n'a pas de nom (ou d'avant l'annonce) : « RTKC Hub »
- * pour le programme unique (décision du propriétaire du 17/12/2026, tout renommer en rtkc), le texte
+ * pour le programme unique (tout renommer en rtkc), le texte
  * exact du Rust (« Hub de RTK Community ») pour les éditions (parité). Un hub qui annonce son nom garde le
  * sien, tel quel. Exportée pour l'essai (st_appairage.h). */
 char *st_pair_hub_name(const sj *v)

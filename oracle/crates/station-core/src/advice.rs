@@ -1,4 +1,4 @@
-//! Conseils du hub appliqués par Station de RTK Community (document 10, revue du 4/11 point 5).
+//! Conseils du hub appliqués par Station de RTK Community (document 10).
 //!
 //! Certains constats du hub portent un réglage proposé (`station_patch`). La station ne l'applique
 //! **jamais d'elle-même** : le propriétaire clique « Appliquer » et confirme par son code d'action
