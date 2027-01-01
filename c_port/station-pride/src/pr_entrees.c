@@ -702,6 +702,26 @@ st_pride_err st_pride_net_rotation(FILE *de, FILE *vers, const st_pride_demande 
 /* ==== Table d'antennes (ANTEX) ================================================================== */
 #define BLOC_MAX ((size_t)4 << 20)
 
+/* Retient la plus récente des éditions « IGSnn_ssss » nommées par les lignes SINEX CODE d'un bloc. */
+static void edition(const char *t, size_t n, char lue[11])
+{
+    ge_lines it;
+    ge_lines_init(&it, t, n);
+    ge_sv l;
+    while (ge_lines_next(&it, &l)) {
+        if (l.n <= 60 || !ge_sv_eq(ge_sv_trim((ge_sv){l.p + 60, l.n - 60}), "SINEX CODE")) continue;
+        ge_sv s = ge_sv_trim((ge_sv){l.p, 60});
+        if (s.n != 10 || !ge_sv_starts_with(s, "IGS") || s.p[5] != '_') continue;
+        bool bon = true;
+        for (size_t i = 3; i < 10; i++) bon = bon && (i == 5 || (s.p[i] >= '0' && s.p[i] <= '9'));
+        if (!bon) continue;
+        if (!lue[0] || memcmp(s.p + 6, lue + 6, 4) > 0) {
+            memcpy(lue, s.p, 10);
+            lue[10] = '\0';
+        }
+    }
+}
+
 /* Centre de phase des bandes utiles dans un bloc d'antenne ; faux si le bloc est abîmé. */
 static bool centres(const char *t, size_t n, double pco[ST_PRIDE_SYS][2][3], bool lu[ST_PRIDE_SYS][2])
 {
@@ -747,6 +767,7 @@ st_pride_err st_pride_net_antennes(FILE *de, FILE *vers, const st_pride_demande 
     if (!absolu) return ST_PRIDE_PRODUIT;
     memset(b->pco_lu, 0, sizeof b->pco_lu);
     b->antenne[0] = '\0';
+    b->table_lue[0] = '\0';
     ge_ds bloc = {0};
     st_pride_err err = ST_PRIDE_OK;
     uint64_t gps = 0;
@@ -780,6 +801,7 @@ st_pride_err st_pride_net_antennes(FILE *de, FILE *vers, const st_pride_demande 
             break;
         }
         if (!prendre) continue;
+        edition(bloc.s, bloc.len, b->table_lue);
         if (recepteur) {
             const char *q = memmem(bloc.s, bloc.len, "TYPE / SERIAL NO", 16);
             bool juste = q && q - bloc.s >= 60 && memcmp(q - 60, exact, 20) == 0;

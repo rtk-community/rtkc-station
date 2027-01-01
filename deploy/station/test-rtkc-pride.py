@@ -6,6 +6,7 @@ Aucun fichier de PRIDE, aucun accès à Internet, ni systemd ni compte de la mac
 
 Usage (administrateur : la construction se fait sous un compte sans droit) :
   sudo python3 -I deploy/station/test-rtkc-pride.py"""
+import fcntl
 import hashlib
 import os
 import pathlib
@@ -195,6 +196,37 @@ class Essai(unittest.TestCase):
         self.refuse("construction impossible .lsq.", "installer", "--oui")
         self.assertEqual((d / "EMPREINTES").read_bytes(), avant)
         self.assertEqual([p.name for p in (self.racine / "opt").iterdir()], ["pride-pppar"])
+
+    def test_restes_d_une_coupure(self):
+        opt = self.racine / "opt"
+        autre = self.base / "autre"
+        autre.mkdir()
+        (autre / "garde").write_text("garde", encoding="utf-8")
+        # Reste d'une installation coupée : dossier de l'administrateur, avec des fichiers du compte à part.
+        reste = opt / ".pride-pppar.Ab3dE9"
+        (reste / "source").mkdir(parents=True)
+        (reste / "source/a").write_text("x", encoding="utf-8")
+        (reste / "source/lien").symlink_to(autre)
+        os.chown(reste / "source", 64123, 64123)
+        # Ce qui ne doit pas bouger : autre propriétaire, lien, autre nom.
+        for n in (".pride-pppar.compte", ".pride-pppar.abc", ".pride-pppar.tropLong", "autre-chose"):
+            (opt / n).mkdir()
+        os.chown(opt / ".pride-pppar.compte", 64123, 64123)
+        (opt / ".pride-pppar.unLien").symlink_to(autre)
+        gardes = [".pride-pppar.abc", ".pride-pppar.compte", ".pride-pppar.tropLong", ".pride-pppar.unLien", "autre-chose"]
+        self.installe()
+        self.assertEqual(sorted(p.name for p in opt.iterdir()), [*gardes, "pride-pppar"])
+        self.assertEqual((autre / "garde").read_text(encoding="utf-8"), "garde")
+
+    def test_une_seule_installation_a_la_fois(self):
+        opt = self.racine / "opt"
+        en_cours = opt / ".pride-pppar.Ab3dE9"
+        en_cours.mkdir(parents=True)
+        verrou = os.open(opt, os.O_RDONLY)
+        self.addCleanup(os.close, verrou)
+        fcntl.flock(verrou, fcntl.LOCK_EX)
+        self.refuse("déjà en cours", "installer", "--oui")
+        self.assertTrue(en_cours.is_dir())
 
     def test_dossier_d_un_autre(self):
         d = self.racine / "opt/pride-pppar"

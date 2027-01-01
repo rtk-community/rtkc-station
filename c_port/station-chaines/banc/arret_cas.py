@@ -17,6 +17,7 @@ import glob
 import gzip
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -40,10 +41,22 @@ mkdir -p "$FAUX/depot/$(dirname "${3#*:}")" && cat "$2" > "$FAUX/depot/${3#*:}"
 '''
 
 
+PORTS_RENDUS = set()
+
+
 def port():
-    with socket.socket() as s:
-        s.bind((HOTE, 0))
-        return s.getsockname()[1]
+    """Port d'écoute libre, hors de la plage où le noyau prend les siens : une connexion ou un faux
+    serveur de l'essai ne peut pas l'occuper avant la Station. Tiré au hasard : les cas tournent ensemble."""
+    while True:
+        p = random.randrange(22000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind((HOTE, p))
+            except OSError:
+                continue
+        if p not in PORTS_RENDUS:
+            PORTS_RENDUS.add(p)
+            return p
 
 
 def crc24q(b):

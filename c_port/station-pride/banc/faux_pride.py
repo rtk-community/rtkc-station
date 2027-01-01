@@ -93,8 +93,9 @@ def rotation(mjd=61380):
     return "VERSION 2\n EOP\n  MJD Xpole Ypole UT1-UTC LOD\n" + "".join(f"{m:.2f}  1000  2000  -300  10  1 1 1 1\n" for m in (mjd, mjd + 1))
 
 
-def antenne(nom, serie, haut):
+def antenne(nom, serie, haut, table="IGS20_2447"):
     e = etiq("", "START OF ANTENNA") + etiq(f"{nom:<20}{serie}", "TYPE / SERIAL NO")
+    e += etiq(table, "SINEX CODE")
     z = 0 if haut == 0 else 1
     for f, n, est, dh in (("G01", .77, .32, 0), ("G02", -.12, 1.10, -5.97), ("E01", .77, .32, 0), ("E05", .08, .22, -4.58)):
         e += etiq(f"   {f}", "START OF FREQUENCY")
@@ -102,10 +103,10 @@ def antenne(nom, serie, haut):
     return e + etiq("", "END OF ANTENNA")
 
 
-def antennes(modeles=((NOM, 64.24), ("LEIAR25.R4      NONE", 60)), sats=24):
+def antennes(modeles=((NOM, 64.24), ("LEIAR25.R4      NONE", 60)), sats=24, table="IGS20_2447"):
     e = etiq(f"{1.4:8.1f}{'':12}M", "ANTEX VERSION / SYST") + etiq("A", "PCV TYPE / REFANT") + etiq("", "END OF HEADER")
-    e += "".join(antenne("BLOCK IIF", f"G{p:02d}", 1000) for p in range(1, sats + 1))
-    return e + "".join(antenne(n, "", h) for n, h in modeles)
+    e += "".join(antenne("BLOCK IIF", f"G{p:02d}", 1000, table) for p in range(1, sats + 1))
+    return e + "".join(antenne(n, "", h, table) for n, h in modeles)
 
 
 def maree(nom="BASE"):
@@ -303,6 +304,12 @@ class Banc:
         # Un fichier public répète chaque message Galileo (I/NAV et F/NAV) : des milliers de doublons.
         un = ephemerides().split("END OF HEADER\n")[1]
         self.attendu("éphémérides répétées", "ok", fichiers=entrees(**{"ephemerides.rnx": ephemerides() + un * 700}), p=pos())
+        # Les horloges annoncent l'édition de leur jour ; la table de la Station est plus récente et PRIDE écrit la sienne.
+        self.attendu("table plus récente que les horloges", "ok",
+                     fichiers=entrees(**{"horloges.clk": horloges(table="IGS20_2425")}), p=pos())
+        for nom, lue in (("table plus ancienne que les horloges", "IGS20_2400"), ("table d'un autre repère", "IGS14_2500")):
+            self.attendu(nom, "resultat_refuse", "table_antennes",
+                         fichiers=entrees(**{"antennes.atx": antennes(table=lue)}), p=pos(table=lue))
         r = self.attendu("mesures à 1 s", "ok", fichiers=entrees(**{"mesures.rnx": rinex(7200, pas=1)}), p=pos(fin="1 59 30.00"))
         self.verifier(r["epoques"] == 240, "réduites à 30 s")
 

@@ -110,6 +110,7 @@ typedef struct {
     double pco_mm[ST_PRIDE_SYS][2][3]; /* est, nord, haut, lus dans la table */
     bool pco_lu[ST_PRIDE_SYS][2];
     char table[21];           /* édition demandée par les horloges, « IGS20_2447 » */
+    char table_lue[11];       /* édition que la table d'antennes annonce : PRIDE écrit celle-ci */
     bool maree;
     double maree_amp_m[3][11], maree_phase_deg[3][11];
 } st_pride_bilan;
