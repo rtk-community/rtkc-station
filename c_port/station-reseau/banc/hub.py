@@ -695,7 +695,7 @@ ca_file = "{autre}"
 token_file = "secrets/hub"
 update = false
 reports = false
-''', NORMAL, 2, tls=True)
+''', NORMAL, 3, tls=True)  # 3 : après la 2e, le nouvel essai suivant (2 s) pouvait tomber avant le relevé
         # 3 bis. Hub coupé puis relancé entre deux requêtes (connexions gardées ouvertes par le hub) :
         # la requête suivante part sur une connexion neuve, en HTTP comme en HTTPS.
         scenario('hub-coupe', '''url = "http://127.0.0.1:{h}"
