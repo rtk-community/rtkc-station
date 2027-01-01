@@ -905,7 +905,8 @@ static void probe_baud(st_hotplug *h)
             probe_error(h, "lecture", errno);
             return;
         }
-        if (waiting) {
+        /* Des octets déjà jugés illisibles à ce débit ne sont pas des premiers octets. */
+        if (waiting && !h->blen) {
             h->baud_i--;
             arm(h, 2, LISTEN_MS);
             return;
@@ -914,6 +915,11 @@ static void probe_baud(st_hotplug *h)
     int err = st_serial_listen_baud(h->fd, h->baud_i ? h->bauds[h->baud_i] : 0);
     if (err) {
         probe_error(h, "réglage", err);
+        return;
+    }
+    /* Le reste du bruit de la vitesse précédente ne doit pas compter pour celle-ci. */
+    if (h->baud_i && h->blen && tcflush(h->fd, TCIFLUSH)) {
+        probe_error(h, "lecture", errno);
         return;
     }
     h->threshold = CLASSIFY_BYTES;
