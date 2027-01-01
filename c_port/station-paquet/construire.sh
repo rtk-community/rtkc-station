@@ -117,14 +117,8 @@ python3 -I "$DEPOT/tools/licences_paquet.py" racine "$RACINE/.paquets" >&2
 # 2. Compilation (cibles de c_port/Makefile, dossier propre).
 B="$TRAVAIL/build"
 CC="clang-18 --target=$TRIPLE --sysroot=$RACINE"
-# Options du programme livré. Les outils de construction tournent sur l'hôte.
-PROTECTION="-fstack-protector-strong -ftrivial-auto-var-init=zero -fPIE"
-case "$ARCH" in
-  x86_64) PROTECTION+=" -fstack-clash-protection -fcf-protection=full" ;;
-  aarch64) PROTECTION+=" -fstack-clash-protection -mbranch-protection=standard" ;;
-  armv7) ;; # clang 18 ne propose pas ces deux options sur ARM 32 bits.
-esac
-LIEN="-fuse-ld=lld -Wl,-z,relro,-z,now,-z,noexecstack"
+source "$ICI/options-musl.sh"
+options_musl "$ARCH"
 # Les bibliothèques statiques viennent de la racine Alpine, sans recompilation.
 # Les en-têtes fortify supplémentaires de musl ne font pas partie de cette racine.
 make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 EXTRA_CFLAGS="$PROTECTION" LDFLAGS="-static-pie $LIEN" ST_VERSION="$ANNONCE" \
