@@ -115,7 +115,7 @@ $(ANXFUZZ_UI): station-reseau/gen_ui.py $(SRUI_SRC)
 fuzz-station-antennes: $(ANXFUZZ_UI)
 	@mkdir -p $(ANXBUILD)/fuzz
 	clang $(FUZZ_FLAGS) -DFZ_CIBLE=0 station-antennes/fuzz/fz_antennes.c station-antennes/src/st_antex.c -lm -o $(ANXBUILD)/fuzz/fz_atx
-	clang $(FUZZ_FLAGS) -DFZ_CIBLE=1 station-antennes/fuzz/fz_antennes.c $(sort $(SRSRCS)) $(ANXFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) \
+	clang $(FUZZ_FLAGS) -DFZ_CIBLE=1 station-antennes/fuzz/fz_antennes.c $(sort $(SRSRCS) $(SPFUZZ)) $(ANXFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) \
 		$(SRLIBS) -lm -o $(ANXBUILD)/fuzz/fz_ant
 	@set -e; for c in atx ant; do \
 	  mkdir -p $(ANXBUILD)/fuzz/corpus-$$c; \

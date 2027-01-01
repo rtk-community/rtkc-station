@@ -124,7 +124,7 @@ fuzz-station-miseenroute: $(SMFUZZ_UI)
 	@mkdir -p $(SMBUILD)/fuzz
 	@set -e; for c in $(SMFUZZ_CIBLES); do \
 	  k=$$(echo "$(SMFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-miseenroute/fuzz/fz_miseenroute.c $(SRSRCS) $(SMFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SMLIBS) -lm -o $(SMBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-miseenroute/fuzz/fz_miseenroute.c $(SRSRCS) $(SPFUZZ) $(SMFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SMLIBS) -lm -o $(SMBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SMBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SMBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SMBUILD)/fuzz/ -print_final_stats=1 $(SMBUILD)/fuzz/corpus-$$c station-miseenroute/fuzz/graines/$$c \

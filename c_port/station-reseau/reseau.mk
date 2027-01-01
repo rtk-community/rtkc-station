@@ -427,7 +427,7 @@ fuzz-ressources: $(SRVIGIE_C)
 fuzz-station-reseau: $(SRFUZZ_UI) fuzz-ressources
 	@mkdir -p $(SRBUILD)/fuzz
 	@set -e; k=0; for c in $(SRFUZZ_CIBLES); do \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS) $(SPFUZZ)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SRBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SRBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -print_final_stats=1 $(SRBUILD)/fuzz/corpus-$$c station-reseau/fuzz/graines/$$c \

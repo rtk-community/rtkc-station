@@ -15,7 +15,7 @@
 
 SPBUILD    ?= $(ST16BUILD)/position
 # sp_calcul.c est à part : lui seul appelle les sources communes, et seul le programme l'appelle. Les fuzz
-# des autres modules, qui compilent SRSRCS, n'en ont pas besoin.
+# des autres modules, qui compilent SRSRCS, n'en ont pas besoin ; ceux qui compilent l'API ajoutent le service et le calcul (SPFUZZ).
 SPCALCUL   := station-position/src/sp_calcul.c
 # Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
 # PRIDE, les téléchargements et le jugement.
@@ -25,6 +25,7 @@ SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))
 SPSVCOBJS  := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSVC))
 SPCOBJS    := $(BUILD)/spobj/sp_calcul.o $(patsubst leve/%.c,$(BUILD)/spobj/leve/%.o,$(SPLEVE))
+SPFUZZ     := $(SPSVC) $(SPCOBJS)
 SPLHDRS    := $(EHDRS) $(wildcard leve/*.h leve/*.def)
 SPHDRS     := $(STHDRS) $(SPLHDRS) $(wildcard station-position/src/*.h station-position/tests/*.h)
 SPTEST     := $(BUILD)/test_station_position
@@ -45,6 +46,7 @@ SPSANSRES  := unshare -rn python3 -I station-miseenroute/banc/sans-reseau
 
 $(SRLIB): $(SPOBJS) $(SPCOBJS) $(SPSVCOBJS)
 SRSRCS     += $(SPSRCS)
+fuzz-station-reseau fuzz-station-antennes fuzz-station-appairage fuzz-station-cli fuzz-station-diag fuzz-station-majour fuzz-station-miseenroute: $(SPCOBJS)
 
 .PHONY: station-position test-station-position normes-station-position asan-station-position \
         valgrind-station-position fuzz-station-position
