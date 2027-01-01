@@ -24,3 +24,11 @@ seuil gelé (10 mm à plat, 20 mm en hauteur) ne changent pas.
 4. Après une coupure du réseau ou du conteneur, l'épreuve reprend avec les `res.json` déjà écrits : aucun
    cas rendu n'est recalculé. L'échec d'un programme compte comme un échec.
 5. Le rapport est complet, que l'épreuve réussisse ou non, et nomme chaque cas. Aucun second passage.
+
+## Incident avant tout calcul (01/01/2027, 06:00 UTC)
+
+Le premier lancement s'est arrêté à la préparation des fichiers : `VILL00ESP` du jour 330 est en format
+compact 3.1, que le décompresseur ne lit pas. **Aucun cas n'avait été calculé.** Le protocole remplace par
+la réserve une station dont un fichier ne convient pas : l'outil fait maintenant ce remplacement au lieu
+de s'arrêter, sans autre changement. Nouvelle empreinte de `seuil-mesures.py` :
+`2723762580796f5ae66249b8c8ffe3c66d3fa733eb57d4e8686b0bc8d6a03b26`.

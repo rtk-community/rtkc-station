@@ -172,7 +172,11 @@ def preparer_station(nom, jour, retouches):
         url = f'https://igs.bkg.bund.de/root_ftp/IGS/obs/2026/{jour}/{nom}_R_2026{jour}0000_01D_30S_MO.crx.gz'
         if subprocess.run(['curl', '-sS', '-L', '-m', '600', '-f', '-o', str(src), url]).returncode:
             return None
-    texte = hatanaka.decompress(src.read_bytes()).decode('latin-1').split('\n')
+    try:
+        texte = hatanaka.decompress(src.read_bytes()).decode('latin-1').split('\n')
+    except hatanaka.HatanakaException:
+        retouches.append(f'{nom} {jour} : format compact illisible par le décompresseur, station remplacée')
+        return None
     if texte[0].lstrip().startswith('4.'):
         texte[0] = '     3.04' + texte[0][9:]
         retouches.append(f'{nom} {jour} : en-tête RINEX 4 réétiqueté 3.04')
