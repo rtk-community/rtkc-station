@@ -2741,6 +2741,90 @@ static bool enregistre_dedans(const char *path, const st_config *cur, const st_c
     return dedans;
 }
 
+/* Une sortie RINEX suspendue peut encore terminer les fichiers du jour.
+ * Chaque enregistrement doit donc avoir son propre dossier, même à l'arrêt.
+ * On compare le résultat du lot entier avant d'écrire le moindre fichier. */
+typedef struct {
+    char *chemin;
+    struct stat st;
+    bool existe, active;
+} dossier_rinex;
+
+static size_t nombre_rinex(const st_config *cfg)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; j < cfg->pipelines[i].n_outputs; j++)
+            if (cfg->pipelines[i].outputs[j].kind == ST_OUT_RINEX) n++;
+    return n;
+}
+
+static bool collecter_rinex(const st_config *cfg, const char *base, dossier_rinex *liste)
+{
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; j < cfg->pipelines[i].n_outputs; j++) {
+            const st_output *o = &cfg->pipelines[i].outputs[j];
+            if (o->kind != ST_OUT_RINEX) continue;
+            liste->chemin = chemin_net(base, o->dir);
+            if (!liste->chemin) return false;
+            liste->existe = stat(liste->chemin, &liste->st) == 0;
+            liste->active = st_output_enabled(o);
+            liste++;
+        }
+    return true;
+}
+
+static bool meme_rinex(const dossier_rinex *a, const dossier_rinex *b)
+{
+    return !strcmp(a->chemin, b->chemin) ||
+           (a->existe && b->existe && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino);
+}
+
+static int verifier_dossiers_rinex(const char *path, const st_config *avant, const st_config *apres, ge_ds *err)
+{
+    size_t n = nombre_rinex(apres);
+    if (n < 2) return 0;
+    size_t anciens = nombre_rinex(avant);
+    if (anciens > SIZE_MAX - n) return -2;
+    const char *fin = strrchr(path, '/');
+    char *base = fin ? st_strndup(path, fin == path ? 1 : (size_t)(fin - path)) : st_strdup(".");
+    dossier_rinex *v = calloc(n + anciens, sizeof *v);
+    int rc = -2;
+    if (!v || !base || !collecter_rinex(apres, base, v)) goto out;
+    bool lus = false;
+    for (size_t i = 1; i < n; i++) {
+        size_t total = 1, actifs = v[i].active;
+        for (size_t j = 0; j < i; j++)
+            if (meme_rinex(&v[i], &v[j])) {
+                total++;
+                actifs += v[j].active;
+            }
+        if (total == 1) continue;
+        /* Ne pas bloquer les autres réglages d'une ancienne installation.
+         * Elle peut suspendre ou déplacer les sorties qui se chevauchent. */
+        if (!lus && !collecter_rinex(avant, base, v + n)) goto out;
+        lus = true;
+        size_t deja = 0, en_service = 0;
+        for (size_t j = n; j < n + anciens; j++)
+            if (meme_rinex(&v[i], &v[j])) {
+                deja++;
+                en_service += v[j].active;
+            }
+        if (total > deja || actifs > en_service) {
+            ge_ds_cat(err, "Ce dossier est déjà utilisé par un enregistrement RINEX. Choisissez un autre dossier.");
+            rc = ret_err(err);
+            goto out;
+        }
+    }
+    rc = 0;
+out:
+    if (v)
+        for (size_t i = 0; i < n + anciens; i++) free(v[i].chemin);
+    free(v);
+    free(base);
+    return rc;
+}
+
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
 static int many_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
@@ -2884,6 +2968,8 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         ret = ret_err(err);
         goto out;
     }
+    ret = verifier_dossiers_rinex(path, &cur, &cfg, err);
+    if (ret) goto out;
     /* Secrets d'abord (0600 dans secrets/ en 0700), puis la configuration. */
     const char *slash = strrchr(path, '/');
     for (size_t i = 0; i < ap.n; i++) {
