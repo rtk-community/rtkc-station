@@ -96,6 +96,10 @@ def essayer(cas, mots):
         assert s.recu.wait(30), "aucune observation sur le caster simulé"
         alerte = B.attendre(lambda: s.alertes().get(CLE), 45, "alerte absente de la page")
         assert alerte["level"] == "critical" and mots in alerte["message"], alerte
+        # Ce que les pages montrent : les constats des agents.
+        constat = B.attendre(lambda: next((d for d in s.lire("agents")["diagnoses"] if d["class"] == "maj.suspendue"), None),
+                             150, "constat absent des pages")
+        assert constat["level"] == "critical" and mots in constat["cause"], constat
         attendu = s.dir / "bin/9.9.9/rtkc-station" if cas == "lecture_seule_version" else B.programme
         assert attendu.samefile(f"/proc/{s.p.pid}/exe"), os.readlink(f"/proc/{s.p.pid}/exe")
         s.terminer()
@@ -126,6 +130,7 @@ def reparer_empreinte():
                    == hashlib.sha256(B.programme.read_bytes()).hexdigest(), 30, "empreinte non réécrite")
         assert B.programme.samefile(f"/proc/{s.p.pid}/exe")
         assert CLE not in s.alertes()
+        assert not [d for d in s.lire("agents")["diagnoses"] if d["class"] == "maj.suspendue"]
         print("empreinte_sans_version empreinte réécrite, trame 1077 reçue, pas d'alerte", flush=True)
     finally:
         try:

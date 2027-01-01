@@ -99,6 +99,7 @@ typedef struct {
     st_ag_hub hub;
     const st_place_etat *place; /* propre au C : place des enregistrements ; nullptr : rien à dire */
     const char *config, *config_niveau; /* propre au C : réglages refusés (st_secours.h) ; nullptr : acceptés */
+    const char *maj; /* propre au C : pourquoi les mises à jour sont suspendues (st_upd_suspension) ; nullptr : non */
 } st_ag_obs;
 
 /* ---- Fonctions pures --------------------------------------------------------------------- */
