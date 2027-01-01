@@ -166,6 +166,63 @@ static void controler(const trame *trames, size_t n, const size_t *trames_sortie
     st_router_free(route);
 }
 
+typedef struct {
+    const trame *ordre[4];
+    size_t nombre, lues, ecrites;
+} demarrage;
+
+static void verifier_lecture(void *arg, const uint8_t *p, size_t n)
+{
+    demarrage *d = arg;
+    verifier(d->lues < d->nombre, "aucune trame brute en double");
+    identique(d->ordre[d->lues++], p, n);
+}
+
+static void verifier_ecriture(void *arg, const uint8_t *p, size_t n)
+{
+    demarrage *d = arg;
+    verifier(d->ecrites < d->nombre, "aucune trame émise en double");
+    identique(d->ordre[d->ecrites++], p, n);
+}
+
+/* Aucune autre sortie ne doit rendre la conservation des références nécessaire à la place de celle testée. */
+static void references_initiales(const trame *trames, st_output_kind kind, uint64_t connexion, int64_t age, uint16_t id)
+{
+    st_input entree = {.kind = ST_IN_TCP, .role = ST_ROLE_RECEIVER};
+    st_output out = {.enabled = true, .kind = kind};
+    st_pipeline chaine = {.id = "debut", .enabled = true, .inputs = &entree, .n_inputs = 1, .outputs = &out, .n_outputs = 1};
+    st_config cfg = {.pipelines = &chaine, .n_pipelines = 1};
+    st_pipeline_status etat = {.id = chaine.id};
+    gc_receiver_info info = {.station_id = id};
+    const char nom[] = "RX-ESSAI-INCONNU";
+    gc_rtcm_str_set(&info.receiver, nom, sizeof nom - 1);
+    uint8_t charge[GC_1033_MAX_LEN];
+    size_t n = 0;
+    verifier(gc_encode_1033(&info, charge, sizeof charge, &n) == GC_OK, "charge utile 1033");
+    trame annonce;
+    preparer(&annonce, charge, n, trames[0].instant - age);
+    const trame *pos = &trames[3];
+    verifier(pos->type == 1005 && trames[0].type == 1077, "position puis observation du corpus");
+    demarrage d = {0};
+    if (connexion == 1 && age <= 300000) {
+        d.ordre[d.nombre++] = pos;
+        if (id == 42) d.ordre[d.nombre++] = &annonce;
+    }
+    d.ordre[d.nombre++] = &trames[0];
+    d.ordre[d.nombre++] = &trames[1];
+    st_router *r = st_router_new(&cfg, &chaine, &etat, verifier_ecriture, verifier_lecture, &d);
+    verifier(r != nullptr, "création du routeur sans autre sortie");
+    verifier(st_router_input(r, 0, 1, pos->octets, pos->longueur, annonce.instant), "position initiale");
+    verifier(st_router_input(r, 0, 1, annonce.octets, annonce.longueur, annonce.instant), "type initial");
+    verifier(!d.lues && !d.ecrites, "pas de référence avant sélection de la source");
+    for (size_t j = 0; j < 2; j++)
+        verifier(st_router_input(r, 0, connexion, trames[j].octets, trames[j].longueur, trames[j].instant),
+                 "observations sur la connexion choisie");
+    verifier(d.lues == d.nombre && d.ecrites == d.nombre && etat.frames_out == d.nombre,
+             "références complètes une seule fois puis observations");
+    st_router_free(r);
+}
+
 int main(void)
 {
     const int series = 50;
@@ -182,6 +239,15 @@ int main(void)
     }
     verifier(trames_sortie[0] == 1240 && trames_sortie[1] == 840 && trames_sortie[2] == 440, "volumes du corpus");
     for (int k = 0; k < series; k++) controler(trames, n, trames_sortie, octets_sortie);
+    const st_output_kind debuts[] = {ST_OUT_FILE, ST_OUT_TCP_SERVER, ST_OUT_NTRIP, ST_OUT_NTRIP_CASTER};
+    for (size_t i = 0; i < sizeof debuts / sizeof debuts[0]; i++) {
+        references_initiales(trames, debuts[i], 1, 1000, 42);
+        references_initiales(trames, debuts[i], 2, 1000, 42);
+        references_initiales(trames, debuts[i], 1, 1000, 43);
+        references_initiales(trames, debuts[i], 1, 300000, 42);
+        references_initiales(trames, debuts[i], 1, 300001, 42);
+    }
+    puts("Références initiales : 4 sorties, 5 cas par sortie.");
     printf("%d séries, %zu trames RTCM par série, sorties ", series, n);
     for (size_t i = 0; i < SORTIES; i++)
         printf("%s%zu trames (%zu octets)", i ? " / " : "", trames_sortie[i], octets_sortie[i]);
