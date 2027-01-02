@@ -4,8 +4,8 @@ L'**IGS** (International GNSS Service) publie un fichier qui décrit les antenne
 (`igs20.atx`). Avec ce fichier, la Station propose le **nom exact de votre antenne** dans une
 liste, et remplit tout seul son décalage (le centre de phase).
 
-**Le téléchargement est éteint par défaut** : sans votre accord, la Station ne contacte aucun
-service extérieur.
+**Une nouvelle installation télécharge ce fichier**, sauf si vous répondez « n ». Une Station déjà
+installée garde son réglage.
 
 ## 1. Pourquoi un téléchargement
 
