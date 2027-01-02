@@ -4,6 +4,7 @@
 !c_port/include/**
 !c_port/src/**
 !c_port/engine/src/**
+!c_port/leve/**
 !c_port/station/VERSION
 !c_port/station*/*.mk
 !c_port/station*/src/**
