@@ -344,7 +344,7 @@ static void retries(struct event_base *base, int a)
     send_frame(h, a, bad, sizeof bad - 1);
     send_frame(h, a, gga, sizeof gga - 1);
     tick(h);
-    /* Même un octet non reconnu interdit de passer au débit suivant. */
+    /* Une vraie phrase impose de rester au débit en place, même avec du bruit. */
     assert(h->step == 3 && !h->extended && !strcmp(h->det->reason, "nothing"));
     h->det->retry_at = 0;
     tick(h);
@@ -409,6 +409,67 @@ static void ublox(struct event_base *base, int a)
     assert(!unlink(ID "usb-u-blox_01-if00"));
 }
 
+/* Le terminal ne donne des observations qu'à 115200. Au débit initial, seuls
+ * des octets illisibles arrivent. Les lecteurs sont tous vérifiables ici. */
+static void bruit_initial(struct event_base *base)
+{
+    int m = port();
+    assert(!symlink(ptsname(m), A));
+    int conf = open(A, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    struct termios t;
+    assert(conf >= 0 && !tcgetattr(conf, &t));
+    assert(!cfsetispeed(&t, B9600) && !cfsetospeed(&t, B9600) && !tcsetattr(conf, TCSANOW, &t));
+    close(conf);
+    libre = 1;
+    st_hotplug *h = start(base, true);
+    listen_port(h);
+    assert(!tcgetattr(h->fd, &t) && cfgetospeed(&t) == B9600);
+    const unsigned char bruit[] = {0xfe, 0x81, 0x8c, 0x8a, 0x11, 0x7f, 0xfe, 0x81};
+    send_frame(h, m, bruit, sizeof bruit);
+    tick(h);
+    assert(h->step == 2 && !tcgetattr(h->fd, &t) && cfgetospeed(&t) == B115200);
+    rtcm(h, m, 1077);
+    tick(h);
+    check_added(h, A, "rtcm", 115200);
+    silent(m);
+    close(m);
+    assert(!unlink(A));
+    libre = 0;
+}
+
+/* Un récepteur bavard lu à la mauvaise vitesse : des octets illisibles arrivent sans arrêt, et il en
+ * reste à lire quand la Station a entendu assez de cette vitesse. Elle passe quand même à la suivante. */
+static void bruit_continu(struct event_base *base)
+{
+    int m = port();
+    assert(!symlink(ptsname(m), A));
+    int conf = open(A, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    struct termios t;
+    assert(conf >= 0 && !tcgetattr(conf, &t));
+    assert(!cfsetispeed(&t, B9600) && !cfsetospeed(&t, B9600) && !tcsetattr(conf, TCSANOW, &t));
+    close(conf);
+    libre = 1;
+    st_hotplug *h = start(base, true);
+    listen_port(h);
+    unsigned char bruit[1000];
+    memset(bruit, 0xfe, sizeof bruit);
+    while (h->blen + sizeof bruit < h->threshold) send_frame(h, m, bruit, sizeof bruit);
+    const size_t reste = h->threshold - h->blen;
+    assert(write(m, bruit, reste) == (ssize_t)reste && write(m, bruit, 500) == 500);
+    while (h->blen && h->blen < h->threshold) {
+        struct pollfd p = {.fd = h->fd, .events = POLLIN};
+        assert(poll(&p, 1, 1000) == 1);
+        on_read(h->fd, EV_READ, h);
+    }
+    assert(h->step == 2 && h->baud_i == 1 && !tcgetattr(h->fd, &t) && cfgetospeed(&t) == B115200);
+    rtcm(h, m, 1077);
+    tick(h);
+    check_added(h, A, "rtcm", 115200);
+    close(m);
+    assert(!unlink(A));
+    libre = 0;
+}
+
 int main(void)
 {
     const char *dirs[] = {"cfg", "dev", "dev/serial", ID, PATH, "sys", "sys/class", TTY, TTY "console",
@@ -427,6 +488,8 @@ int main(void)
     lecteur_invisible(base, a);
     assert(!mkdir("proc-libre", 0700) && !mkdir("proc-libre/1", 0700));
     retries(base, a);
+    bruit_initial(base);
+    bruit_continu(base);
     ublox(base, a);
     silent(a);
     silent(b);

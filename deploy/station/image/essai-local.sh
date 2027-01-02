@@ -176,7 +176,7 @@ contre "journal gardé sur la carte" 'sed -i "s/^Storage=persistent/Storage=vola
 contre "pare-feu : tout ce qui entre est refusé" 'sed -i "s/policy drop/policy accept/" "$X/etc/rtkc/pare-feu.nft"'
 contre "Station sans configuration" 'printf "version = 1\n" > "$X/etc/rtkc-station/station.toml"'
 contre "aucun secret ni donnée" 'echo motdepasse > "$X/etc/rtkc-station/secrets/ntrip_a"'
-contre "liste des antennes de l.IGS éteinte" 'sed -i "s/^telechargement = false/telechargement = true/" "$X/etc/rtkc-station/antennes.toml"'
+contre "liste des antennes de l.IGS allumée" 'sed -i "s/^telechargement = true/telechargement = false/" "$X/etc/rtkc-station/antennes.toml"'
 contre "aucune clé privée" 'printf -- "-----BEGIN OPENSSH %s-----\nx\n" "PRIVATE KEY" > "$X/etc/cle-oubliee"'
 contre "aucun fichier modifiable par tous" 'echo x > "$X/etc/ouvert"; chmod 0666 "$X/etc/ouvert"'
 contre "rtkc-station.txt absent" 'echo "cle_ssh=x" > "$X/boot/firmware/rtkc-station.txt"'

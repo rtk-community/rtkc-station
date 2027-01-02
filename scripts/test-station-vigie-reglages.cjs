@@ -483,6 +483,105 @@ async function messagesRtcm(nav, st) {
   await pr.ctx.close();
 }
 
+// Envoi d'une sortie : messages, cadence, rover de contrôle, description automatique du flux local.
+// Enregistrement réel par l'API (relu dans station.toml), puis le formulaire sans envoi hors du navigateur.
+async function reglagesEnvoi(nav, st) {
+  const appliquer = async (change) => {
+    const pid = st.proc.pid;
+    const r = await st.http('POST', '/api/settings/apply', { change });
+    if (r.s !== 202) console.error('change = ' + JSON.stringify(change));
+    eq(r.s, 202, 'envoi : changement accepté (' + change.op + ') ' + (r.s === 202 ? '' : r.t));
+    await st.relance(pid);
+  };
+  const chaine = async () => (await st.lire('/api/settings')).pipelines[0];
+  const avant = (await chaine()).outputs.filter((o) => o.kind === 'ntrip_caster')[0];
+  eq([avant.msm, avant.auto_description], [undefined, undefined], 'envoi : flux d’origine et description éteinte au départ');
+  const ferme = await portLibre();
+  const caster = { op: 'caster_set', pipeline: (await chaine()).id, host: '127.0.0.1', port: ferme, mountpoint: 'ENVOI', version: 2,
+    password: 'essai-envoi-1', drop_types: [], keep_types: [] };
+  await appliquer(caster);
+  let o = (await chaine()).outputs.find((x) => x.mountpoint === 'ENVOI');
+  eq([o.msm, o.rover_check], [undefined, undefined], 'envoi : rien de posé sans le demander');
+  const change = { ...caster, index: o.index };
+  delete change.password;
+  await appliquer({ ...change, msm: 'msm4_1hz', rover_check: true });
+  o = (await chaine()).outputs.find((x) => x.mountpoint === 'ENVOI');
+  eq([o.msm, o.rover_check], ['msm4_1hz', true], 'envoi : messages, cadence et rover de contrôle enregistrés');
+  await appliquer({ ...change, name: 'Essai' });
+  o = (await chaine()).outputs.find((x) => x.mountpoint === 'ENVOI');
+  eq([o.msm, o.rover_check, o.name], ['msm4_1hz', true, 'Essai'], 'envoi : un autre changement garde les choix');
+  const refus = await st.http('POST', '/api/settings/apply', { change: { ...change, msm: 'msm5' } });
+  eq(refus.s, 422, 'envoi : valeur inconnue refusée');
+  await appliquer({ ...change, msm: 'original', rover_check: false });
+  o = (await chaine()).outputs.find((x) => x.mountpoint === 'ENVOI');
+  eq([o.msm, o.rover_check], [undefined, undefined], 'envoi : retour au flux d’origine, rover éteint');
+  const local = (await chaine()).outputs.filter((x) => x.kind === 'ntrip_caster')[0];
+  const loc = { op: 'local_set', pipeline: (await chaine()).id, index: local.index, kind: 'ntrip_caster', listen: local.listen,
+    mountpoint: local.mountpoint, max_clients: local.max_clients };
+  await appliquer({ ...loc, msm: 'msm4', auto_description: true });
+  let l = (await chaine()).outputs.find((x) => x.index === local.index);
+  eq([l.msm, l.auto_description], ['msm4', true], 'envoi : caster local, MSM4 et description automatique');
+  await appliquer(loc);
+  l = (await chaine()).outputs.find((x) => x.index === local.index);
+  eq([l.msm, l.auto_description], ['msm4', true], 'envoi : caster local, un autre changement garde les choix');
+  await appliquer({ ...loc, msm: 'original', auto_description: false });
+  await appliquer({ op: 'caster_remove', pipeline: caster.pipeline, index: o.index });
+
+  eq((await st.http('GET', '/api/vigie/profils')).s, 404, 'envoi : plus de page à part');
+  eq((await st.http('GET', '/api/vigie/permanence')).s, 404, 'continuité : plus de page à part');
+  const dispo = await st.lire('/api/flux/disponibilite?days=30');
+  ok(dispo.chains.every((c) => c.continuity && Number.isInteger(c.continuity.observed_steps) && Number.isInteger(c.continuity.sent_steps)),
+    'continuité : les relevés d’envoi sont lus avec la disponibilité');
+  // Formulaire : textes des deux langues, deux largeurs, ce qui part à l'enregistrement.
+  const textes = {
+    fr: ['Messages envoyés', 'Flux d’origine', 'Cadence', 'Toutes les époques', 'Une par seconde au plus', 'Rover de contrôle', 'Description automatique du flux local', 'Modifier la sortie '],
+    en: ['Messages sent', 'Original stream', 'Rate', 'Every epoch', 'At most one per second', 'Check rover', 'Automatic description of the local stream', 'Edit output ']
+  };
+  for (const [langue, largeur] of [['fr', 390], ['en', 1440], ['en', 390], ['fr', 1440]]) {
+    const t = textes[langue], quoi = `envoi ${langue} ${largeur} px`;
+    const pr = await ouvrir(nav, st, { largeur, langue });
+    const set = await st.lire('/api/settings');
+    set.pipelines[0].outputs = [
+      { kind: 'ntrip', host: 'caster.invalid', port: 2101, mountpoint: 'ESSAI1', index: 0, version: 2, drop_types: [], keep_types: [] },
+      { kind: 'ntrip_caster', listen: '127.0.0.1:1', mountpoint: 'LOCAL', index: 1, max_clients: 8 }];
+    const envois = [];
+    await pr.route('**/api/settings', (r) => r.fulfill({ json: set }));
+    await pr.route('**/api/settings/apply', (r) => { envois.push(r.request().postDataJSON().change); return r.fulfill({ json: { applied: true } }); });
+    let b = await aller(pr, st, 'reglages.html#sortie-0', langue);
+    let form = b.locator('[data-form="sortie"]');
+    const msm = () => form.getByLabel(t[0], { exact: true }), cad = () => form.getByLabel(t[2], { exact: true });
+    eq([await msm().inputValue(), await cad().inputValue()], ['', ''], quoi + ' : valeurs d’origine');
+    eq(await msm().locator('option').first().textContent(), t[1], quoi + ' : texte du flux d’origine');
+    eq(await cad().locator('option').allTextContents(), [t[3], t[4]], quoi + ' : textes de la cadence');
+    const rover = form.getByRole('switch', { name: t[5] });
+    eq(await rover.getAttribute('aria-checked'), 'false', quoi + ' : rover de contrôle éteint');
+    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), quoi + ' : pas de débordement');
+    // La case des messages MSM est un filtre : son nom la distingue du choix « Messages envoyés ».
+    eq(await form.getByLabel('Observations (MSM4 / MSM7)', { exact: true }).count(), 1, quoi + ' : case des observations');
+    await msm().selectOption('msm4');
+    await cad().selectOption('1hz');
+    await rover.focus();
+    await pr.keyboard.press('Space');
+    eq(await rover.getAttribute('aria-checked'), 'true', quoi + ' : rover allumé au clavier');
+    await form.locator('[data-ra="sortie"]').click();
+    await form.waitFor({ state: 'detached' });
+    eq([envois.at(-1).msm, envois.at(-1).rover_check], ['msm4_1hz', true], quoi + ' : ce qui part (envoi NTRIP)');
+    await pr.goto(st.url + '/vigie/reglages.html#sortie-1');
+    form = b.locator('[data-form="sortie"]');
+    const desc = form.getByRole('switch', { name: t[6] });
+    await desc.waitFor();
+    eq(await desc.getAttribute('aria-checked'), 'false', quoi + ' : description éteinte');
+    eq(await form.getByRole('switch', { name: t[5] }).count(), 0, quoi + ' : pas de rover sur le caster local');
+    await desc.click();
+    await msm().selectOption('msm4');
+    await form.locator('[data-ra="sortie"]').click();
+    await form.waitFor({ state: 'detached' });
+    eq([envois.at(-1).msm, envois.at(-1).auto_description], ['msm4', true], quoi + ' : ce qui part (caster local)');
+    await sansFaute(pr, quoi);
+    await pr.ctx.close();
+  }
+}
+
 async function pageRecepteur(nav, st, page) {
   const set = await st.lire('/api/settings');
   const rang = page === 'reglages.html' ? 1 : Number(page.match(/r(\d)/)[1]);
@@ -1171,6 +1270,7 @@ if (require.main === module) (async () => {
         else if (a.page === 'reglages-etats-vides.html') await pageEtats(nav, st);
         if (a.page === 'reglages.html') {
           await messagesRtcm(nav, st);
+          await reglagesEnvoi(nav, st);
           await premierEnregistrement(nav, st);
         }
       } finally { st.arreter(); st.nettoyer(); }

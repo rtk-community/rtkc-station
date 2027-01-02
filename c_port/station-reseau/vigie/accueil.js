@@ -600,9 +600,10 @@
       });
     });
     return Promise.all([lire("/api/vigie/24h"), pos, lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour, entree, demande])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour, entree, demande,
+      lire("/api/position/calcul")])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9], entrees: r[10].entrees, cible: r[10].cible, remplacements: r[10].remplacements, moyenne: r[11] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9], entrees: r[10].entrees, cible: r[10].cible, remplacements: r[10].remplacements, moyenne: r[11], calcul: r[12] };
       });
   }
 
@@ -1563,7 +1564,7 @@
     });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
     if (avis.length) haut = haut.replace('class="avis ', 'id="avis-hub" tabindex="-1" class="avis ');
-    html = haut + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre, al);
+    html = haut + (o.muet() ? "" : avisSurveillance(lg, pg.calcul)) + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre, al);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
         " · " + esc(s.titre) + "</a>";
@@ -2197,6 +2198,17 @@
   }
   function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
 
+  // Une seule fois : la surveillance s'est allumée toute seule (mise à jour ou première installation).
+  function avisSurveillance(lg, c) {
+    if (!c || !c.gere || !c.surveillance || !c.surveillance.avis) return "";
+    var fr = lg === "fr";
+    return '<section class="p" role="status"><h2 style="margin:0 0 8px;font-size:17px">' +
+      esc(fr ? "La Station surveille maintenant la position" : "The Station now monitors the position") + '</h2><p style="margin:0 0 12px;line-height:1.55">' +
+      esc(fr ? "Chaque jour, elle recalcule la position de votre antenne avec des données publiques téléchargées sur internet (environ 6 Mo par jour). Elle ne la change jamais." :
+        "Every day, it computes your antenna position again with public data downloaded from the internet (about 6 MB a day). It never changes it.") +
+      '</p><div style="display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center">' + btn(fr ? "Compris" : "Got it", "check", "solid", "var(--ink)", " data-veille-lu") +
+      '<a href="reglages.html#surveillance">' + (fr ? "Voir le réglage" : "See the setting") + "</a></div></section>\n";
+  }
   function brancher(main, d, o) {
     brancherInstallation(main, o);
     AvisStation.brancher(main, d, o);
@@ -2220,6 +2232,12 @@
     });
     main.querySelectorAll("[data-rallumer]").forEach(function (b) {
       b.addEventListener("click", function () { modifierStation(o, sortiesCoupees(d.status)[Number(b.dataset.rallumer)], false); });
+    });
+    var lu = main.querySelector("[data-veille-lu]");
+    if (lu) lu.addEventListener("click", function () {
+      lu.disabled = true;
+      o.api("/api/position/calcul/surveillance", { methode: "POST", corps: { avis_lu: true } }).then(function () { o.rafraichir(); },
+        function () { lu.disabled = false; });
     });
     var masquer = main.querySelector("[data-masquer-debut]");
     if (masquer) masquer.addEventListener("click", function () {

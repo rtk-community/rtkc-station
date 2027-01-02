@@ -85,7 +85,11 @@
 #include "station/st_vigie_ui.h"
 #include "station/st_preuve.h"
 #include "station/st_provenance.h"
+#include "gnss_codec/gc_geo.h"
 #include "station/st_antennes.h"
+#include "station/st_pride.h"
+#include "station/st_service.h"
+#include "station/st_envoi.h"
 #include "station/st_cnx.h"
 #include "../../station/src/st_util.h"
 #include "../../station-cli/src/cli_int.h"
@@ -150,6 +154,9 @@ struct st_api {
     st_api_reconnect_fn reconnect; /* relance des sources NTRIP (propre au C), nullptr : absente */
     void *reconnect_arg;
     st_antennes *antennes;     /* liste des antennes de l'IGS, propre au C (st_antennes.h) */
+    st_svc *calcul;            /* calcul de la position, propre au C (st_service.h) */
+    st_veille *veille;         /* surveillance : la position de chaque journée */
+    st_envoi *envoi;           /* envoi au hub ; nul tant que le calcul est à l'essai */
     st_osnma_settings osnma;   /* OSNMA en lecture seule, propre au C (st_osnma.h) : éteint par défaut */
     struct {
         char id[64];
@@ -3090,6 +3097,11 @@ static void upload_free(void *arg)
 static void update_upload(ctx_t *c, st_resp *out)
 {
     if (need_session(c, out)) return;
+    const char *motif = st_upd_suspension();
+    if (motif) {
+        err(out, 409, "update_suspended", motif, false);
+        return;
+    }
     if (st_sd_maint_busy(c->a->sd)) {
         err(out, 409, "maintenance_busy", "une opération sur le récepteur est en cours", true);
         return;
@@ -3217,6 +3229,16 @@ static void antennes_vue(ctx_t *c, st_resp *out);
 static void antennes_liste(ctx_t *c, st_resp *out);
 static void antennes_reglages(ctx_t *c, st_resp *out);
 static void antennes_maj(ctx_t *c, st_resp *out);
+/* Calcul de la position (station-position/src/st_api_calcul.inc). */
+static st_svc *calcul_nouveau(st_api *a);
+static void calcul_vue(ctx_t *c, st_resp *out);
+static void calcul_lancer(ctx_t *c, st_resp *out);
+static void calcul_arreter(ctx_t *c, st_resp *out);
+static void calcul_pride(ctx_t *c, st_resp *out);
+static void calcul_installer(ctx_t *c, st_resp *out);
+static void calcul_surveillance(ctx_t *c, st_resp *out);
+static void calcul_appliquer(ctx_t *c, st_resp *out);
+static void calcul_remettre(ctx_t *c, st_resp *out);
 
 #define NP not_ported
 /* POST /api/rescue {"copy": nom} : remettre une copie valable à la place du fichier refusé, puis relancer. */
@@ -3309,6 +3331,14 @@ static const route_t ROUTES[] = {
     /* groupe « systeme » */
     {"/api/vigie/sauvegarde", vigie_sauvegarde_get, vigie_sauvegarde_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/maj", vigie_maj, vigie_maj_post, nullptr, "GET,HEAD,POST"},
+    {"/api/position/calcul", calcul_vue, nullptr, nullptr, "GET,HEAD"},
+    {"/api/position/calcul/lancer", nullptr, calcul_lancer, nullptr, "POST"},
+    {"/api/position/calcul/arreter", nullptr, calcul_arreter, nullptr, "POST"},
+    {"/api/position/calcul/pride", nullptr, calcul_pride, nullptr, "POST"},
+    {"/api/position/calcul/surveillance", nullptr, calcul_surveillance, nullptr, "POST"},
+    {"/api/position/calcul/pride/installer", nullptr, calcul_installer, nullptr, "POST"},
+    {"/api/position/calcul/appliquer", nullptr, calcul_appliquer, nullptr, "POST"},
+    {"/api/position/calcul/remettre", nullptr, calcul_remettre, nullptr, "POST"},
     {"/api/antennes", antennes_vue, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/liste", antennes_liste, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/reglages", nullptr, antennes_reglages, nullptr, "POST"},
@@ -3848,6 +3878,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     st_upd_set_consent(st_vigie_maj_consent, a->vigie);
     a->antennes = st_antennes_new(base, a->dir);
     if (!a->antennes) goto fail;
+    a->calcul = calcul_nouveau(a);
+    if (!a->calcul) goto fail;
     st_declared_hosts(getenv("STATION_ALLOWED_HOSTS") ? getenv("STATION_ALLOWED_HOSTS") : "", &a->declared,
                       &a->n_declared);
     pair_boot(a);
@@ -3901,6 +3933,17 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     if (plus) pc = plus;
     for (size_t k = 0; plus && k < nsc; k++)
         pc[npc++] = (st_mon_cond){.key = st_strdup(sc[k].key), .level = sc[k].level, .message = st_strdup(sc[k].message)};
+    const char *motif = st_upd_suspension();
+    if (motif && (plus = realloc(pc, (npc + 1) * sizeof *pc))) {
+        pc = plus;
+        pc[npc] = (st_mon_cond){.key = st_strdup("maintenance-stockage"), .level = "critical",
+                                .message = st_strdup(motif)};
+        if (pc[npc].key && pc[npc].message) npc++;
+        else {
+            free(pc[npc].key);
+            free(pc[npc].message);
+        }
+    }
     /* Place des enregistrements : avertissement avant tout effacement, puis ce qui est fait. */
     st_place_etat place;
     bool grave;
@@ -4139,6 +4182,9 @@ void st_api_free(st_api *a)
     if (a->vigie_timer) event_free(a->vigie_timer);
     if (a->vigie) st_upd_set_consent(nullptr, nullptr);
     st_vigie_free(a->vigie);
+    st_veille_free(a->veille);
+    st_envoi_free(a->envoi);
+    st_svc_free(a->calcul);
     st_antennes_free(a->antennes);
     st_mon_state_free(a->mon);
     st_sd_free(a->sd);
@@ -4165,4 +4211,5 @@ void st_api_free(st_api *a)
 #include "st_api_records.inc"
 #include "st_api_vigie.inc"
 #include "../../station-antennes/src/st_api_antennes.inc"
+#include "../../station-position/src/st_api_calcul.inc"
 #include "../../station-osnma/src/st_api_osnma.inc"

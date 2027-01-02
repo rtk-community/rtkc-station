@@ -458,11 +458,12 @@ static bool blank(const char *k)
 
 static void plan_tick(st_upd_run *r)
 {
-    if (!r->key || blank(r->key)) {
+    const char *motif = st_upd_suspension();
+    if (motif || !r->key || blank(r->key)) {
         sj *o = obj_state("disabled");
         if (o)
             (void)sj_set(o, "reason",
-                         sj_str("clé publique de mise à jour à épingler dans [hub] update_signing_key"));
+                         sj_str(motif ? motif : "clé publique de mise à jour à épingler dans [hub] update_signing_key"));
         status(r, o);
         arm(r, 30000);
         return;

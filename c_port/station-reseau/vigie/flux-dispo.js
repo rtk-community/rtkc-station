@@ -36,6 +36,8 @@
       bilanVide: "Le bilan apparaît avec les premières mesures de disponibilité.",
       bilanInfo: "Le tableau compte aussi les coupures courtes ou anciennes dont le détail n'est plus gardé. La coupure en cours n'y est pas encore.",
       detailInfo: "La liste montre les coupures dont le détail est gardé.",
+      envoi: "Envoi vers les casters", envoiMeta: "relevés de 10 s", envoiLigne: function (p, n) { return p + " % · " + n + " relevés comparables"; },
+      envoiInfo: "Part des relevés de 10 s où au moins une destination a reçu des données de la Station. Cela mesure l’envoi, pas la réception chez les rovers. Une base qui émet rarement peut laisser des relevés vides.",
       bandes: "Dernières 24 heures", bandesMeta: "une bande par récepteur", bandesAria: "Disponibilité du flux dans le temps",
       recu: "flux reçu", trou: "coupure de plus de 30 s", recuPct: function (id, p) { return id + " : flux reçu " + p + " % du temps"; },
       trouT: function (id, d, q) { return id + " : coupure de " + d + ", le " + q; }
@@ -59,6 +61,8 @@
       bilanVide: "The summary appears with the first availability measurements.",
       bilanInfo: "The table also counts short or old outages whose details are no longer kept. The current outage is not in it yet.",
       detailInfo: "The list shows the outages whose details are kept.",
+      envoi: "Sending to casters", envoiMeta: "10 s samples", envoiLigne: function (p, n) { return p + "% · " + n + " comparable samples"; },
+      envoiInfo: "Share of 10-second samples in which at least one destination received data from the Station. It measures sending, not reception by rovers. A base that sends rarely can leave empty samples.",
       bandes: "Last 24 hours", bandesMeta: "one strip per receiver", bandesAria: "Stream availability over time",
       recu: "stream received", trou: "outage over 30 s", recuPct: function (id, p) { return id + ": stream received " + p + "% of the time"; },
       trouT: function (id, d, q) { return id + ": outage of " + d + ", on " + q; }
@@ -225,6 +229,18 @@
     return F.card("flux", t.bilan, periode, F.tbl([t.rx, t.nombre, t.dureeCumulee], rows, 0) +
       '<p style="font-size:12.5px;color:var(--ink2)">' + esc(t.bilanInfo) + "</p>", cls);
   }
+  // Au moins une destination servie, par intervalle de 10 s : seulement avec une sortie vers un caster.
+  function envoi(lg, d, rs) {
+    var t = T[lg], par = F.parId(d.page.dispo && d.page.dispo.chains);
+    var lignes = rs.map(function (r) {
+      var c = (par[r.id] || {}).continuity, n = c ? nb(c.observed_steps) : null;
+      if (!n) { return ""; }
+      return '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)"><span>' +
+        esc(F.T[lg].rx(r.k, r.nom)) + '</span><span style="font-family:' + F.MONO + '">' +
+        esc(t.envoiLigne(Vigie.nombre(Math.floor(1000 * (nb(c.sent_steps) || 0) / n) / 10, lg, 1), Vigie.nombre(n, lg))) + "</span></div>";
+    }).join("");
+    return lignes ? F.card("cast", t.envoi, t.envoiMeta, lignes + '<p style="font-size:12.5px;color:var(--ink2)">' + esc(t.envoiInfo) + "</p>", "c12 envoi-casters") : "";
+  }
   function liste(lg, d, rs, lignes) {
     var t = T[lg], c = d.page.coup;
     var head = function (b) { return F.card("warn", t.coupures, t.listeMeta, '<p style="font-size:12.5px;color:var(--ink2)">' +
@@ -278,7 +294,7 @@
     var t = T[lg], rs = F.recepteurs(d);
     var lignes = d.page.coup && Array.isArray(d.page.coup.outages) ? regrouper(rs, d.page.coup.outages) : [];
     var aj = bandes(lg, d, rs);
-    return F.pageHead(t.titre, t.intro(rs.length)) + '<div class="g">' + chiffres(lg, d, rs, lignes) + calendrier(lg, d, rs) + liste(lg, d, rs, lignes) + bilan(lg, d, rs) + "</div>" +
+    return F.pageHead(t.titre, t.intro(rs.length)) + '<div class="g">' + chiffres(lg, d, rs, lignes) + calendrier(lg, d, rs) + liste(lg, d, rs, lignes) + bilan(lg, d, rs) + envoi(lg, d, rs) + "</div>" +
       (aj ? "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + aj + "</div>" : "");
   }
   function brancher(main, d, o) {

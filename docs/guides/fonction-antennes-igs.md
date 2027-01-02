@@ -4,8 +4,8 @@ L'**IGS** (International GNSS Service) publie un fichier qui décrit les antenne
 (`igs20.atx`). Avec ce fichier, la Station propose le **nom exact de votre antenne** dans une
 liste, et remplit tout seul son décalage (le centre de phase).
 
-**Le téléchargement est éteint par défaut** : sans votre accord, la Station ne contacte aucun
-service extérieur.
+**Une nouvelle installation télécharge ce fichier**, sauf si vous répondez « n ». Une Station déjà
+installée garde son réglage.
 
 ## 1. Pourquoi un téléchargement
 
@@ -28,16 +28,17 @@ Source : `c_port/station-antennes/README.md` (Page).
 **À l'installation.** Le script `deploy/station/install.sh` pose la question :
 
 ```text
-Télécharger la liste des antennes de l'IGS ? [o/N]
+Télécharger la liste des antennes de l'IGS ? [O/n]
 ```
 
-La réponse par défaut est **non**. On peut aussi répondre d'avance :
+La réponse par défaut est **oui**. Pour ne rien télécharger :
 
 ```bash
-sudo bash install.sh --antennes-igs oui
+sudo bash install.sh --antennes-igs non
 ```
 
-Avec `--yes` (installation sans question), la réponse est **non**.
+Avec `--yes` (installation sans question), la réponse est **oui**. Une mise à jour garde le réglage
+déjà en place.
 
 **Plus tard, dans la page de la Station.** **Réglages › Station › Liste des antennes de l'IGS** :
 
@@ -75,9 +76,10 @@ comme source.
 
 Source : `c_port/station-antennes/README.md` (Page), `CHANGELOG.md`.
 
-## 6. Ce qui est éteint par défaut
+## 6. Ne rien télécharger
 
-- **Le téléchargement** (`telechargement = false` dans `antennes.toml`) : aucun contact extérieur.
+- `telechargement = false` dans `antennes.toml`, ou le même choix dans la page : aucun contact
+  extérieur.
 - Un réglage illisible ou une adresse refusée **éteint** aussi le téléchargement (signalé au
   journal).
 

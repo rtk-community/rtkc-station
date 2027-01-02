@@ -160,7 +160,7 @@ fuzz-station-majour: $(MJFUZZ_UI) | $(MJTMP)
 	@mkdir -p $(MJBUILD)/fuzz
 	@set -e; for c in $(MJFUZZ_CIBLES); do \
 	  k=$$(echo "$(MJFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-majour/fuzz/fz_majour.c $(SRSRCS) $(MJFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SMLIBS) -lm -o $(MJBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-majour/fuzz/fz_majour.c $(SRSRCS) $(SPFUZZ) $(MJFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SMLIBS) -lm -o $(MJBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(MJBUILD)/fuzz/corpus-$$c; \
 	  if ! TMPDIR=$(MJTMP) $(MJBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(MJBUILD)/fuzz/ -print_final_stats=1 $(MJBUILD)/fuzz/corpus-$$c station-majour/fuzz/graines/$$c \

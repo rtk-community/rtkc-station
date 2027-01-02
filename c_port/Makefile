@@ -85,6 +85,12 @@ asan:
 valgrind:
 fuzz:
 
+# Toutes les cibles de fuzz s'éditent (aucune n'est jouée) : un fichier oublié d'une règle se voit en deux minutes.
+.PHONY: controle-fuzz-construit
+controle-fuzz-construit:
+	python3 -I ../tools/controle_fuzz.py
+test: controle-fuzz-construit
+
 # libFuzzer (clang, ASan + UBSan). Le moteur libFuzzer se lie à libstdc++ : on désigne à clang une
 # installation de GCC qui l'a.
 FUZZ_SECONDS ?= 30

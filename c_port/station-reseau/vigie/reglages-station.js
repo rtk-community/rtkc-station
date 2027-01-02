@@ -20,10 +20,10 @@
     fr: {
       h1: "Réglages de la station", sous: "Ce qui vaut pour toute la station, quel que soit le récepteur.",
       relie: function (n) { return n > 1 ? n + " récepteurs reliés au hub" : "Relié au hub"; }, nonRelie: "Pas relié au hub",
-      identite: "Identité", nom: "Nom de la station", code: "Code court", commune: "Commune", pays: "Pays", autrePays: "autre (à écrire ci-dessous)",
+      identite: "Identité", nom: "Nom de la station (facultatif)", code: "Code court (facultatif)", commune: "Commune", pays: "Pays", autrePays: "autre (à écrire ci-dessous)",
       titre: "Titre en haut des pages", titreHint: "Sous-titre affiché sous le nom de la station. Vide : le texte par défaut.",
       codeHint: function (s) { return s === "point_de_montage" ? "Vide : le premier point de montage, affiché en ce moment." : "4 à 9 lettres ou chiffres."; },
-      enregistrer: "Enregistrer", rien: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.", nomVide: "Le nom de la station ne peut pas être vide.",
+      enregistrer: "Enregistrer", rien: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.",
       redemarre: "Enregistrer redémarre la station : la diffusion de tous ses récepteurs s'interrompt quelques secondes.",
       redemarreNom: "Changer le nom ou le titre redémarre la station : la diffusion de tous ses récepteurs s'interrompt quelques secondes. Le code court, la commune et le pays s'enregistrent sans redémarrage.",
       ensemble: "Les cartes « Alertes envoyées » et « Autres canaux d'alerte » s'enregistrent ensemble, par l'un ou l'autre bouton.",
@@ -64,10 +64,10 @@
     en: {
       h1: "Station settings", sous: "What applies to the whole station, whatever the receiver.",
       relie: function (n) { return n > 1 ? n + " receivers linked to the hub" : "Linked to the hub"; }, nonRelie: "Not linked to the hub",
-      identite: "Identity", nom: "Station name", code: "Short code", commune: "Town", pays: "Country", autrePays: "other (type it below)",
+      identite: "Identity", nom: "Station name (optional)", code: "Short code (optional)", commune: "Town", pays: "Country", autrePays: "other (type it below)",
       titre: "Title at the top of pages", titreHint: "Subtitle shown under the station name. Empty: the default text.",
       codeHint: function (s) { return s === "point_de_montage" ? "Empty: the first mountpoint, shown now." : "4 to 9 letters or digits."; },
-      enregistrer: "Save", rien: "Nothing to save: no change, the station is not restarted.", nomVide: "The station name cannot be empty.",
+      enregistrer: "Save", rien: "Nothing to save: no change, the station is not restarted.",
       redemarre: "Saving restarts the station: broadcasting from all its receivers stops for a few seconds.",
       redemarreNom: "Changing the name or the title restarts the station: broadcasting from all its receivers stops for a few seconds. The short code, town and country are saved without a restart.",
       ensemble: "The “Alerts sent” and “Other alert channels” cards are saved together, with either button.",
@@ -306,7 +306,6 @@
       if (envoi) { return; }
       var oi = VR.pour(o, "identite");
       var nom = champ("s:name"), titre = champ("s:tagline"), vg = d.page.vg || {}, corps = {}, soumis = Object.assign({}, VR.brouillon);
-      if (!nom) { VR.annoncer(oi, t.nomVide, "err"); return; }
       ["code", "commune", "pays"].forEach(function (k) {
         var v = champ("s:" + k);
         if (v !== (vg[k] || "")) { corps[k] = k === "code" && !v ? null : v; }

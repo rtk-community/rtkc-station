@@ -102,7 +102,7 @@ si 'grep -qx "ExecStart=/usr/local/libexec/rtkc/station-launcher.sh /usr/local/b
 si 'grep -Eq "^rtkc:.*nologin$" "$R/etc/passwd" && grep -Eq "^dialout:.*[:,]rtkc(,|$)" "$R/etc/group"' "compte de service sans connexion, avec accès aux ports série"
 si '[ ! -e "$R/etc/rtkc-station/station.toml" ]' "Station sans configuration : création au premier démarrage"
 si '[ -d "$R/etc/rtkc-station/secrets" ] && [ -z "$(ls -A "$R/etc/rtkc-station/secrets")" ] && [ -z "$(find "$R/var/lib/rtkc-station" -type f)" ]' "aucun secret ni donnée de la Station"
-si 'grep -q "^telechargement = false" "$R/etc/rtkc-station/antennes.toml"' "liste des antennes de l'IGS éteinte"
+si 'grep -q "^telechargement = true" "$R/etc/rtkc-station/antennes.toml"' "liste des antennes de l'IGS allumée"
 
 # Rien de secret, rien d'ouvert à tous
 cles="$(grep -rlsI -e "PRIVATE KEY-----" "$R/etc" "$R/root" "$R/home" "$R/var/lib" "$R/usr/local" "$R/boot" | tr '\n' ' ')"

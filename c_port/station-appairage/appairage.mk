@@ -108,7 +108,7 @@ fuzz-station-appairage: $(SRFUZZ_UI)
 	done
 # Corps des routes d'écriture et d'appairage reçus par l'API (requête entière, sans réseau) :
 # cible sr_http de station-reseau (FZ_CIBLE=3) avec les graines des nouvelles routes.
-	@set -e; clang $(FUZZ_FLAGS) -DFZ_CIBLE=3 station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SABUILD)/fuzz/fz_sa_routes; \
+	@set -e; clang $(FUZZ_FLAGS) -DFZ_CIBLE=3 station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS) $(SPFUZZ)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SABUILD)/fuzz/fz_sa_routes; \
 	  mkdir -p $(SABUILD)/fuzz/corpus-sa_routes; \
 	  if ! $(SABUILD)/fuzz/fz_sa_routes -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SABUILD)/fuzz/ -print_final_stats=1 $(SABUILD)/fuzz/corpus-sa_routes station-reseau/fuzz/graines/sr_http \

@@ -50,9 +50,13 @@ typedef struct {
     st_input_role role;
 } st_input;
 
+/* Valeurs de `msm` d'une sortie NTRIP, dans l'ordre de `msm_profile`. */
+#define ST_MSM_PROFILES 4
+extern const char *const st_msm_profiles[ST_MSM_PROFILES];
 typedef enum { ST_OUT_NTRIP, ST_OUT_NTRIP_CASTER, ST_OUT_SERIAL, ST_OUT_TCP_SERVER, ST_OUT_FILE, ST_OUT_RINEX } st_output_kind;
 typedef struct {
     st_output_kind kind;
+    bool rover_check; /* GET de contrôle anonyme, désactivé par défaut */
     bool enabled;
     char *host; /* ntrip */
     uint16_t port;
@@ -64,9 +68,11 @@ typedef struct {
     uint16_t *drop_types, *keep_types;
     size_t n_drop, n_keep;
     st_antenna_profile antenna;
+    unsigned msm_profile; /* 0 original, bit 0 MSM4, bit 1 une époque par seconde */
     bool tls;
     char *ca_file;
     char *listen; /* ntrip_caster, tcp_server */
+    bool auto_description; /* caster local seulement, éteinte d'origine */
     uint64_t max_clients;
     char *device; /* serial */
     uint32_t baud;

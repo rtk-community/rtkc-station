@@ -420,10 +420,11 @@ int st_upd_versions(const char *base)
 }
 
 /* `private_update_lock` : descripteur verrouillé, ou -1 (err rempli). */
-static int update_lock(int bin, ge_ds *err)
+static int update_lock(int bin, ge_ds *err, int *ouverture)
 {
     int fd = openat(bin, ".update.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd < 0) {
+        if (ouverture) *ouverture = errno;
         io(err, errno);
         return -1;
     }
@@ -543,6 +544,8 @@ static bool retry_dir(int bin, const char *name, const char *current, ge_ds *err
 bool st_upd_apply(const char *base_dir, const char *version, size_t vn, const uint8_t *bytes, size_t n,
                   const sj *pending, st_upd_snapshot_fn snap, void *ctx, ge_ds *err)
 {
+    const char *motif = st_upd_suspension();
+    if (motif) return fail(err, motif);
     if (!st_upd_version_name_ok(version, vn)) return fail(err, "nom de version invalide");
     ge_ds pb = {0};
     sj_write_pretty(&pb, pending);
@@ -557,7 +560,7 @@ bool st_upd_apply(const char *base_dir, const char *version, size_t vn, const ui
         io(err, bin);
         goto out;
     }
-    lock = update_lock(bin, err);
+    lock = update_lock(bin, err, nullptr);
     if (lock < 0) goto out;
     struct stat st;
     if (fstatat(bin, "pending.json", &st, AT_SYMLINK_NOFOLLOW) == 0) {
@@ -718,6 +721,8 @@ static bool marker_unchanged(int fd, int dir, const char *name, const sj *expect
 
 bool st_upd_archive(const char *base_dir, const char *name, const sj *v, ge_ds *err)
 {
+    const char *motif = st_upd_suspension();
+    if (motif) return fail(err, motif);
     if (strcmp(name, "pending") != 0 && strcmp(name, "rollback") != 0) return fail(err, "marqueur inconnu");
     bool ok = false;
     int bin = st_upd_versions(base_dir), lock = -1, marker = -1, hist = -1;
@@ -727,7 +732,7 @@ bool st_upd_archive(const char *base_dir, const char *name, const sj *v, ge_ds *
         io(err, bin);
         goto out;
     }
-    lock = update_lock(bin, err);
+    lock = update_lock(bin, err, nullptr);
     if (lock < 0) goto out;
     marker = openat(bin, src, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (marker < 0) {
@@ -803,6 +808,7 @@ bool st_upd_self_sha256(char out[65])
 void st_upd_start_state(const char *base_dir, const char *ours, sj **pending, sj **rollback)
 {
     *pending = *rollback = nullptr;
+    if (st_upd_suspension()) return;
     ge_ds p = {0};
     ge_ds_cat(&p, base_dir);
     size_t b = p.len;
@@ -897,6 +903,71 @@ static int retained(int bin, const char *link, char **name, int *fd, ge_ds *err)
     return rc;
 }
 
+/* Le lanceur ne transmet qu'un motif, jamais un message lu sur le disque. */
+const char *st_upd_suspension(void)
+{
+    const char *motif = getenv("STATION_SERVICE_DEGRADE");
+    if (!motif) return nullptr;
+    if (!strcmp(motif, "lecture_seule"))
+        return "Stockage en lecture seule. Mises à jour suspendues. Vérifiez le disque puis redémarrez la Station.";
+    if (!strcmp(motif, "ecriture"))
+        return "Erreur d’écriture du disque. Mises à jour suspendues. Vérifiez le disque puis redémarrez la Station.";
+    if (!strcmp(motif, "empreinte"))
+        return "L’empreinte du programme est illisible. Mises à jour suspendues. Réinstallez la version officielle.";
+    if (!strcmp(motif, "en_attente"))
+        return "Mise à jour incomplète. Mises à jour suspendues. Vérifiez la dernière installation.";
+    return nullptr;
+}
+
+/* La version en service, si elle peut être relancée sans rien écrire : posée et confirmée (aucune mise à
+ * jour en attente), et le programme installé est toujours celui relevé quand elle a été posée. Rend le
+ * descripteur hérité de son binaire, ou -1. */
+static int version_confirmee(int bin)
+{
+    struct stat st;
+    if (fstatat(bin, "pending.json", &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) return -1;
+    char relevee[65] = {0}, installee[65];
+    int f = openat(bin, "installed.sha256", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) return -1;
+    ssize_t n = read(f, relevee, 64);
+    close(f);
+    if (n != 64 || !st_upd_self_sha256(installee) || strcmp(relevee, installee) != 0) return -1;
+    char *nom = nullptr;
+    int fd = -1;
+    ge_ds ignore = {0};
+    if (retained(bin, "current", &nom, &fd, &ignore)) fd = -1;
+    ge_ds_free(&ignore);
+    free(nom);
+    return fd;
+}
+
+/* Disque qui refuse l'écriture : lecture seule, erreur, plein (ou quota atteint). */
+static bool disque_refuse(int code)
+{
+    return code == EROFS || code == EIO || code == ENOSPC || code == EDQUOT;
+}
+
+/* Sans verrou inscriptible, ne rien modifier dans bin/. La version confirmée reste en service, car elle
+ * seule est sûre de relire ses réglages ; sinon, ou si elle ne démarre pas, le programme installé, qui
+ * assure déjà cette garde, reprend les arguments de service. */
+static int secours_disque(int code, int bin, char **argv, ge_ds *err)
+{
+    const char *motif = code == EROFS ? "lecture_seule" : "ecriture";
+    if (setenv("STATION_SERVICE_DEGRADE", motif, 1) != 0) return io(err, errno), -1;
+    fprintf(stderr, "station-launcher: %s\n", st_upd_suspension());
+    signal(SIGPIPE, SIG_DFL);
+    int version = bin >= 0 ? version_confirmee(bin) : -1;
+    if (version >= 0) {
+        char chemin[32], *installe = argv[1];
+        snprintf(chemin, sizeof chemin, "/proc/self/fd/%d", version);
+        argv[1] = chemin;
+        execv(chemin, argv + 1);
+        argv[1] = installe;
+    }
+    execv(argv[1], argv + 1);
+    return io(err, errno), -1;
+}
+
 int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
 {
     if (argc < 2) return fail(err, "script et binaire du lanceur requis"), -1;
@@ -905,10 +976,15 @@ int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
     static bool averti;
     if (!base) base = rtkc_chemin_repli("/var/lib/rtkc-station", "/var/lib/rtkc-station", &averti);
     int bin = st_upd_versions(base);
+    if (bin < 0 && disque_refuse(-bin)) return secours_disque(-bin, -1, argv, err);
     if (bin < 0) return dir_err(err, bin);
-    int lock = update_lock(bin, err), rc = -1, cur_fd = -1, prev_fd = -1, hist = -1, hist_fd = -1, dir_fd = -1,
+    int ouverture = 0;
+    int lock = update_lock(bin, err, &ouverture), rc = -1, cur_fd = -1, prev_fd = -1, hist = -1, hist_fd = -1, dir_fd = -1,
         lock_fd = -1;
     char *cur = nullptr, *prev = nullptr;
+    if (disque_refuse(ouverture)) {
+        return secours_disque(ouverture, bin, argv, err);
+    }
     if (lock < 0) goto out;
     if (retained(bin, "current", &cur, &cur_fd, err) || retained(bin, "previous", &prev, &prev_fd, err)) goto out;
     if (mkdirat(bin, "history", 0777) == 0) {
@@ -917,7 +993,12 @@ int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
             goto out;
         }
     } else if (errno != EEXIST) {
-        io(err, errno);
+        const int code = errno;
+        if (disque_refuse(code)) {
+            close(lock);
+            return secours_disque(code, bin, argv, err);
+        }
+        io(err, code);
         goto out;
     }
     hist = st_ad_child(bin, "history");

@@ -29,8 +29,6 @@ import sys
 import threading
 import time
 
-RUST, CBIN = sys.argv[1], sys.argv[2]
-PREFIXE = sys.argv[3:]
 RACINE = f'/tmp/essai-0/sr-hub-{os.getpid():07d}'
 COMPTE = {'comparaisons': 0, 'ecarts': 0}
 PKI = {}
@@ -697,7 +695,7 @@ ca_file = "{autre}"
 token_file = "secrets/hub"
 update = false
 reports = false
-''', NORMAL, 2, tls=True)
+''', NORMAL, 3, tls=True)  # 3 : après la 2e, le nouvel essai suivant (2 s) pouvait tomber avant le relevé
         # 3 bis. Hub coupé puis relancé entre deux requêtes (connexions gardées ouvertes par le hub) :
         # la requête suivante part sur une connexion neuve, en HTTP comme en HTTPS.
         scenario('hub-coupe', '''url = "http://127.0.0.1:{h}"
@@ -749,5 +747,8 @@ token_file = "secrets/mauvais"
     sys.exit(1 if COMPTE['ecarts'] else 0)
 
 
-JUGE = charger_gel().juge('hub', globals())
-main()
+if __name__ == '__main__':
+    RUST, CBIN = sys.argv[1], sys.argv[2]
+    PREFIXE = sys.argv[3:]
+    JUGE = charger_gel().juge('hub', globals())
+    main()

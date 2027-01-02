@@ -121,7 +121,7 @@ const identite = '/api/vigie', retard = 350, retardRapport = 200;
     }
     await p.locator('main h1').first().waitFor();
     assert.equal(lectures.filter(x => x === identite).length, 2, 'nouvel essai automatique');
-    await p.getByRole('button', { name: 'Fonctions', exact: true }).click();
+    await p.getByRole('button', { name: 'Index', exact: true }).click();
     await p.locator('dialog a[href="reglages-r2.html"]').waitFor();
     assert.deepEqual(erreurs, []);
     console.log('ok    navigation anticipée, lectures indépendantes et données fraîches au changement de récepteur');

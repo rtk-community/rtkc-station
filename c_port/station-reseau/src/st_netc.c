@@ -243,13 +243,28 @@ typedef struct {
     uint64_t remain;
     int chunk_st; /* 0 taille, 1 données, 2 CRLF après données, 3 fin (en-têtes de fin) */
     int last_err;
+    struct bufferevent *brut;         /* débit borné : liaison TCP, sous le TLS éventuel */
+    struct ev_token_bucket_cfg *debit; /* nullptr : sans limite */
+    void **appel;
 } hcall;
+
+/* Ferme la liaison. La limite de débit est retirée d'abord : son minuteur ne doit pas lui survivre. */
+static void h_fermer(hcall *c)
+{
+    if (!c->bev) return;
+    if (c->brut) (void)bufferevent_set_rate_limit(c->brut, nullptr);
+    c->brut = nullptr;
+    bufferevent_free(c->bev);
+    c->bev = nullptr;
+}
 
 static void h_free(hcall *c)
 {
+    if (c->appel) *c->appel = nullptr;
     live_del(&c->lv);
     st_resolve_cancel(c->res);
-    if (c->bev) bufferevent_free(c->bev);
+    h_fermer(c);
+    if (c->debit) ev_token_bucket_cfg_free(c->debit);
     if (c->total) event_free(c->total);
     if (c->conn_t) event_free(c->conn_t);
     if (c->defer) event_free(c->defer);
@@ -265,6 +280,9 @@ void st_http_result_free(st_http_result *r)
     free(r->peer_der);
     free(r->content_range);
     free(r->location);
+    free(r->last_modified);
+    free(r->content_type);
+    free(r->retry_after_texte);
     free(r->url);
     ge_ds_free(&r->chain);
     ge_ds_free(&r->body);
@@ -278,10 +296,7 @@ static void h_finish(hcall *c)
     c->st = H_DONE;
     st_resolve_cancel(c->res);
     c->res = nullptr;
-    if (c->bev) {
-        bufferevent_free(c->bev);
-        c->bev = nullptr;
-    }
+    h_fermer(c);
     event_del(c->total);
     event_del(c->conn_t);
     event_active(c->defer, 0, 0);
@@ -299,6 +314,8 @@ static void h_defer_cb(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     hcall *c = arg;
+    if (c->appel) *c->appel = nullptr;
+    c->appel = nullptr;
     c->cb(c->ctx, &c->r);
     h_free(c);
 }
@@ -326,8 +343,7 @@ static void h_conn_timeout(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     hcall *c = arg;
-    bufferevent_free(c->bev);
-    c->bev = nullptr;
+    h_fermer(c);
     c->last_err = -1;
     c->ai++;
     h_try_connect(c);
@@ -369,8 +385,7 @@ static void h_event(struct bufferevent *bev, short what, void *arg)
             return;
         }
         c->last_err = EVUTIL_SOCKET_ERROR();
-        bufferevent_free(c->bev);
-        c->bev = nullptr;
+        h_fermer(c);
         c->ai++;
         h_try_connect(c);
         return;
@@ -451,6 +466,13 @@ static void h_try_connect(hcall *c)
         h_fail(c, "client error (Connect): tcp open error: mémoire épuisée");
         return;
     }
+    if (c->debit) {
+        if (bufferevent_set_rate_limit(c->bev, c->debit) != 0) {
+            h_fail(c, "client error (Connect): tcp open error: mémoire épuisée");
+            return;
+        }
+        c->brut = c->bev;
+    }
     bufferevent_setcb(c->bev, nullptr, nullptr, h_event, c);
     c->st = H_CONNECT;
     /* Délai partagé entre les adresses, comme hyper (`connect_timeout`), dans ce qui reste du total. */
@@ -459,8 +481,7 @@ static void h_try_connect(hcall *c)
     if (c->conn_t) event_add(c->conn_t, &tv);
     if (bufferevent_socket_connect(c->bev, (struct sockaddr *)&c->ad.a[c->ai], (int)c->ad.l[c->ai]) != 0) {
         c->last_err = EVUTIL_SOCKET_ERROR();
-        bufferevent_free(c->bev);
-        c->bev = nullptr;
+        h_fermer(c);
         c->ai++;
         h_try_connect(c);
     }
@@ -586,11 +607,16 @@ static int h_head(hcall *c, struct evbuffer *in)
                     c->r.retry_after = ra;
                 } else {
                     c->r.retry_after_bad = true;
+                    if (!c->r.retry_after_texte) c->r.retry_after_texte = st_strndup((const char *)p + vs, ve - vs);
                 }
             } else if (nl == 13 && strncasecmp((const char *)p + i, "content-range", 13) == 0 && !c->r.content_range) {
                 c->r.content_range = st_strndup((const char *)p + vs, ve - vs);
             } else if (nl == 8 && strncasecmp((const char *)p + i, "location", 8) == 0 && !c->r.location) {
                 c->r.location = st_strndup((const char *)p + vs, ve - vs);
+            } else if (nl == 13 && strncasecmp((const char *)p + i, "last-modified", 13) == 0 && !c->r.last_modified) {
+                c->r.last_modified = st_strndup((const char *)p + vs, ve - vs);
+            } else if (nl == 12 && strncasecmp((const char *)p + i, "content-type", 12) == 0 && !c->r.content_type) {
+                c->r.content_type = st_strndup((const char *)p + vs, ve - vs);
             }
             if (nl == 14 && strncasecmp((const char *)p + i, "content-length", 14) == 0) {
                 uint64_t v = 0;
@@ -822,12 +848,28 @@ static void h_abort(live *l)
     hcall *c = (hcall *)l;
     c->r.kind = ST_HTTP_REQUEST;
     ge_ds_cat(&c->r.chain, "abandon");
+    if (c->appel) *c->appel = nullptr;
+    c->appel = nullptr;
     c->cb(c->ctx, &c->r);
     h_free(c);
 }
 
+void st_http_annuler(void *appel)
+{
+    if (appel) h_free(appel);
+}
+
+/* Débit borné : quota rendu tous les dixièmes de seconde. */
+static struct ev_token_bucket_cfg *debit_new(unsigned octets_s)
+{
+    static const struct timeval TIC = {0, 100000};
+    size_t part = octets_s >= 10 ? octets_s / 10 : 1;
+    return ev_token_bucket_cfg_new(part, part, EV_RATE_LIMIT_MAX, EV_RATE_LIMIT_MAX, &TIC);
+}
+
 bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb cb, void *ctx)
 {
+    if (rq->appel) *rq->appel = nullptr;
     const char *url = rq->url, *body = rq->body ? rq->body : "";
     const st_kv *h = rq->h;
     size_t nh = rq->nh, n = rq->n;
@@ -845,10 +887,13 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
     c->defer = event_new(base, -1, 0, h_defer_cb, c);
     c->total = evtimer_new(base, h_total_cb, c);
     c->conn_t = evtimer_new(base, h_conn_timeout, c);
-    if (!c->defer || !c->total || !c->conn_t) {
+    if (rq->debit_max) c->debit = debit_new(rq->debit_max);
+    if (!c->defer || !c->total || !c->conn_t || (rq->debit_max && !c->debit)) {
         h_free(c);
         return false;
     }
+    c->appel = rq->appel;
+    if (c->appel) *c->appel = c;
     st_url_err ue = st_url_parse(url, strlen(url), &c->u);
     if (ue != ST_URL_OK) {
         c->r.kind = ST_HTTP_BUILDER;

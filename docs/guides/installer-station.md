@@ -73,7 +73,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    privilège, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
-   défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
+   défaut : **oui** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
 
 6. **Confirmez le pare-feu** : ouvrez une deuxième session SSH, puis répondez « o ». Sans réponse
    en 2 minutes, il est retiré tout seul. Si la connexion par nom est lente,
@@ -92,6 +92,11 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    les 30 secondes (environ 5 à 10 Mo par jour). Pour ne pas enregistrer, décochez **Enregistrer
    les mesures** avant de choisir le récepteur, ou arrêtez l’enregistrement ensuite dans
    **Réglages → Enregistrement**. Pour une entrée TCP, utilisez **Ajouter à la main**.
+
+   Avec un adaptateur USB-série, la Station écoute d’abord à la vitesse en place.
+   Si elle ne peut pas vérifier que le port est libre, elle conserve cette vitesse.
+   Si aucune mesure n’arrive, vérifiez que l’ancien logiciel est arrêté, puis choisissez
+   **Ajouter à la main** et la vitesse réglée sur le récepteur.
 
    Sur l’Accueil, ouvrez **Je connais déjà la position** pour saisir vos coordonnées ou lire
    un rapport de calcul. Sinon, suivez l’enregistrement du premier fichier quotidien.

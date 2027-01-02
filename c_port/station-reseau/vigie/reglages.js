@@ -7,7 +7,7 @@
 // antennes de l'IGS, si téléchargée). Écritures : barre « Enregistrer » (un seul envoi, un seul
 // redémarrage) et formulaires de la partie ajoutée (fonctions de l'ancien écran : sorties,
 // enregistrement complet, position, antenne, chaînes, récepteur).
-/* global VigieVue, Vigie, VR */
+/* global VigieVue, Vigie, VR, VigieCalcul */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -82,10 +82,16 @@
       sansBase: "La position de la base manque. Les rovers ne peuvent pas utiliser les corrections.",
       reglerPosition: "Régler la position",
       portInvalide: "Le port du caster doit être compris entre 1 et 65535.",
+      mdpManque: "Il manque le mot de passe de la source. Il est donné par le caster que vous ajoutez. Ce n’est pas celui de votre connexion à la Station.",
+      pcoNulle: function (v) { return "Cette antenne décale de " + v + " mm en hauteur la position envoyée aux casters en ADVNULLANTENNA. Si votre position vient d’un calcul fait avec ADVNULLANTENNA, videz le centre de phase L1."; },
+      noteNulle: "Choix habituel de Centipède : la position déclarée part telle quelle. C’est juste si elle vient d’un calcul fait avec ADVNULLANTENNA. Sinon, renseignez le centre de phase L1 de l’antenne, pour éviter plusieurs centimètres d’erreur en hauteur.",
       raisonsCaster: { auth_refused: "Identifiants refusés.", not_found: "Point de montage introuvable.", conflict: "Point de montage déjà occupé.",
         timeout: "Le caster n'a pas répondu à temps.", network: "Le caster est injoignable.", caster_busy: "Un essai est déjà en cours." },
       hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
       version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non",
+      envMsm: "Messages envoyés", envOrigine: "Flux d’origine", envCadence: "Cadence", envToutes: "Toutes les époques", envSeconde: "Une par seconde au plus",
+      envRover: "Rover de contrôle", envRoverAide: "La Station relit son point de montage sans mot de passe et vérifie que ses trames y arrivent.",
+      envDesc: "Description automatique du flux local", envDescAide: "La liste des flux décrit les messages réellement envoyés.",
       messages: "Messages RTCM", principe: "Cochez les messages que cette sortie peut transmettre si la Station les produit.",
       materiel: "Position et matériel", base: "Position de la base", hauteurMessage: "Position et hauteur d’antenne", equipement: "Antenne et récepteur",
       eph: "Éphémérides", autres: "Autres types", futurs: "Transmettre aussi les types non listés, y compris les nouveaux",
@@ -173,11 +179,17 @@
       sansBase: "The base position is missing. Rovers cannot use the corrections.",
       reglerPosition: "Set the position",
       portInvalide: "The caster port must be between 1 and 65535.",
+      mdpManque: "The source password is missing. It is given by the caster you are adding. It is not the one you use to sign in to the Station.",
+      pcoNulle: function (v) { return "This antenna shifts by " + v + " mm in height the position sent to the casters using ADVNULLANTENNA. If your position comes from a computation made with ADVNULLANTENNA, clear the L1 phase centre."; },
+      noteNulle: "Usual choice for Centipède: the declared position is sent as it is. This is right if it comes from a computation made with ADVNULLANTENNA. Otherwise, enter the L1 phase centre of the antenna, to avoid an error of several centimetres in height.",
       raisonsCaster: { auth_refused: "Credentials refused.", not_found: "Mountpoint not found.", conflict: "Mountpoint already in use.",
         timeout: "The caster did not reply in time.", network: "The caster could not be reached.", caster_busy: "A test is already running." },
       kCaster: "NTRIP caster (Centipède, hub, other)", kLocal: "local NTRIP caster (on-site rovers)", kTcp: "TCP server (raw RTCM)", kSerie: "serial port (radio, cable)",
       hote: "Caster address", portC: "Port", mp: "Mountpoint", user: "User", mdp: "Source password", mdpGarde: "unchanged if empty",
       version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no",
+      envMsm: "Messages sent", envOrigine: "Original stream", envCadence: "Rate", envToutes: "Every epoch", envSeconde: "At most one per second",
+      envRover: "Check rover", envRoverAide: "The Station reads its mount point back without a password and checks that its frames arrive.",
+      envDesc: "Automatic description of the local stream", envDescAide: "The source table describes the messages actually sent.",
       messages: "RTCM messages", principe: "Select the messages this output can forward if the Station produces them.",
       materiel: "Position and equipment", base: "Base position", hauteurMessage: "Position and antenna height", equipement: "Antenna and receiver",
       eph: "Ephemerides", autres: "Other types", futurs: "Also forward unlisted types, including new ones",
@@ -281,14 +293,20 @@
       var v = VR.val(k + key, reel), bad = err[k + key];
       return VR.fd({ label: label, value: v, k: k + key, hint: bad || hint, bad: !!bad, mod: VR.modifie(k + key, reel), attrs: cls || "" });
     };
+    // Centre de phase changé : il s'ajoute à la position déclarée des sorties en ADVNULLANTENNA.
+    var haut0 = pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg), haut = VR.lireNombre(VR.val(k + "pco_u", haut0));
+    var avis = VR.modifie(k + "pco_u", haut0) && Number.isFinite(haut) && haut !== 0 && st.has_position &&
+      (q.outputs || []).some(function (x) { return x.kind === "ntrip" && x.antenna === "null"; }) ?
+      '<p data-pco-nulle role="note" style="margin:14px 0 0;padding:10px 14px;border:1px solid var(--warn);border-radius:10px;font-size:14px;line-height:1.55;color:var(--ink)">' +
+        esc(t.pcoNulle(VR.num(haut, lg))) + "</p>" : "";
     return '<div class="fg fg3">' + [
       f("antenna", t.type, st.antenna || "", t.typeHint, ' list="antennes-igs" autocomplete="off"'),
       f("antenna_serial", t.serieAnt, st.antenna_serial || ""),
       f("antenna_height_m", t.hauteur, h0, t.hauteurHint(VR.modifie(k + "antenna_height_m", h0) && h0 !== "" ? h0 : null)),
       f("pco_n", t.pcoN, pco[0] === null || pco[0] === undefined ? "" : VR.num(pco[0], lg)),
       f("pco_e", t.pcoE, pco[1] === null || pco[1] === undefined ? "" : VR.num(pco[1], lg)),
-      f("pco_u", t.pcoU, pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg))
-    ].join("") + "</div>";
+      f("pco_u", t.pcoU, haut0)
+    ].join("") + "</div>" + avis;
   }
   function ligneSortie(t, d, q, o, premier) {
     var k = q.id + ":out" + o.index, on = String(VR.val(k, o.enabled !== false)) === "true";
@@ -449,7 +467,7 @@
         }).join("") + (suite || "") + "</fieldset>";
     }
     var rapides = groupe(t.materiel, [[1005, t.base], [1006, t.hauteurMessage], [1033, t.equipement]],
-      '<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-msm style="width:19px;height:19px">MSM4 / MSM7</label>');
+      '<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-msm style="width:19px;height:19px">Observations (MSM4 / MSM7)</label>');
     var html = groupe(t.materiel, [[1230, "GLONASS"]]);
     var systemes = ["GPS", "GLONASS", "Galileo", "SBAS", "QZSS", "BeiDou", "NavIC"];
     [7, 4].forEach(function (m) {
@@ -486,7 +504,7 @@
   }
   function sortieInchangee(ancienne, ch) {
     if (!ancienne || ancienne.kind !== "ntrip" || ch.op !== "caster_set" ||
-        Object.prototype.hasOwnProperty.call(ch, "user") || ch.password !== null) return false;
+        Object.prototype.hasOwnProperty.call(ch, "user") || ch.password !== null || "msm" in ch || "rover_check" in ch) return false;
     return ["host", "port", "mountpoint", "version", "name", "tls"].every(function (cle) {
       return ancienne[cle] === ch[cle];
     }) && ancienne.antenna === (ch.antenna || "declared") &&
@@ -506,6 +524,27 @@
       esc(t.reglerPosition) + "</a></p>";
   }
 
+  // Messages envoyés et cadence tiennent dans un seul réglage de station.toml (`msm`).
+  function msmChoisi(f) {
+    return f.msm === "msm4" ? (f.cadence === "1hz" ? "msm4_1hz" : "msm4") : f.cadence === "1hz" ? "1hz" : "original";
+  }
+  function champsEnvoi(t, x, s) {
+    var v = x.msm || "original";
+    return s("msm", t.envMsm, v.indexOf("msm4") === 0 ? "msm4" : "", [["", t.envOrigine], ["msm4", "MSM4"]]) +
+      s("cadence", t.envCadence, v.indexOf("1hz") >= 0 ? "1hz" : "", [["", t.envToutes], ["1hz", t.envSeconde]]);
+  }
+  function interrupteurEnvoi(cle, titre, aide, actif) {
+    return '<div style="margin-top:16px">' + VR.swRow(titre, aide, VR.sw(!!actif, titre, ' data-f="' + cle + '"')) + '</div>';
+  }
+  // Seul ce qui change part : sans choix, le réglage en place reste.
+  function poserEnvoi(ch, f, origine) {
+    var msm = msmChoisi(f);
+    if (msm !== (origine.msm || "original")) ch.msm = msm;
+    ["rover_check", "auto_description"].forEach(function (cle) {
+      if (f[cle] !== undefined && f[cle] !== !!origine[cle]) ch[cle] = f[cle];
+    });
+  }
+
   function formSortie(t, d, q, o) {
     var kind = o ? o.kind : (VR.brouillon["_add:kind"] || "ntrip");
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value === null || value === undefined ? "" : value, attrs: ' data-f="' + key + '"' + (extra || "") }); };
@@ -522,10 +561,12 @@
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' });
       options = choix + s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
         s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) +
-        s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
+        s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]) +
+        champsEnvoi(t, x, s);
     } else if (kind === "ntrip_caster" || kind === "tcp_server") {
       champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + utilisateur() +
-        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) : "") + f("max_clients", t.maxC, x.max_clients || 8);
+        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) : "") + f("max_clients", t.maxC, x.max_clients || 8) +
+        (kind === "ntrip_caster" ? champsEnvoi(t, x, s) : "");
     } else if (kind === "serial") {
       champs += f("device", t.device, x.device) + s("baud", t.baud, String(x.baud || 38400), BAUDS.map(function (b) { return [String(b), String(b)]; }));
     }
@@ -535,16 +576,24 @@
     if (kind === "ntrip") {
       boutons = VR.btn(t.essayer, "", "sec", ' data-ra="essayer-caster"' + (essaiCaster ? ' disabled' : '')) + boutons;
     }
-    var complement = "";
+    var complement = "", st = q.station || {}, noteNulle = "";
+    // ADVNULLANTENNA sans centre de phase L1 : accepté, avec ce qui part vraiment.
+    if (kind === "ntrip" && st.has_position && !st.pco_l1_neu_mm) {
+      noteNulle = '<p data-note-nulle' + (x.antenna === "null" ? "" : " hidden") +
+        ' style="margin:14px 0 0;font-size:13px;line-height:1.55;color:var(--ink2)">' + esc(t.noteNulle) + "</p>";
+    }
     if (!o) boutons += VR.btn(t.fermer, "", "sec", ' data-ra="fermer-sortie"');
     if (kind === "ntrip") {
+      var rover = interrupteurEnvoi("rover_check", t.envRover, t.envRoverAide, x.rover_check);
       if (o) {
         champs += options;
-        complement = messages(t, x);
+        complement = noteNulle + rover + messages(t, x);
       } else {
         complement = '<details class="types" data-options><summary>Options</summary><div class="fg fg2">' +
-          options + "</div>" + messages(t, x, true) + "</details>";
+          options + "</div>" + noteNulle + rover + messages(t, x, true) + "</details>";
       }
+    } else if (kind === "ntrip_caster") {
+      complement = interrupteurEnvoi("auto_description", t.envDesc, t.envDescAide, x.auto_description);
     }
     if (o) {
       boutons += VR.btn(t.retirer, "x", "sec", ' data-ra="retirer" data-index="' + o.index + '" data-kind="' + o.kind + '"');
@@ -838,7 +887,7 @@
         html = html.replace(emplacement, function () { return formSortie(t, d, q, oo); });
       }
     }
-    plus += formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
+    plus += VigieCalcul.carte() + formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
     return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + plus + saveBar;
   }
 
@@ -846,6 +895,7 @@
     var lg = o.langue(), t = T[lg], q = rxDe(d);
     if (!q) { return; }
     var k = q.id + ":";
+    VigieCalcul.monter(main, o, q.id);
     // Fichier en cours qui se ferme : page relue jusqu'à la fin, sauf pendant une saisie.
     clearTimeout(suivi);
     if (!VR.compter(k) && enregistrements(q).some(function (x) { return (statutSortie(d, q, x.index) || {}).stopping === "file"; })) { suivi = setTimeout(o.rafraichir, 3000); }
@@ -897,9 +947,21 @@
       sortie.querySelectorAll("[data-f]").forEach(function (el) {
         var cle = el.getAttribute("data-f");
         if (saisieSortie && Object.prototype.hasOwnProperty.call(saisieSortie, cle)) {
-          if (el.type === "checkbox") { el.checked = saisieSortie[cle]; }
+          if (el.getAttribute("role") === "switch") { el.setAttribute("aria-checked", String(saisieSortie[cle])); }
+          else if (el.type === "checkbox") { el.checked = saisieSortie[cle]; }
           else { el.value = saisieSortie[cle]; }
         }
+      });
+      sortie.querySelectorAll('[role="switch"][data-f]').forEach(function (el) {
+        var basculer = function () {
+          el.setAttribute("aria-checked", el.getAttribute("aria-checked") === "true" ? "false" : "true");
+          saisieSortie = VR.lire(sortie);
+          marquer();
+        };
+        el.addEventListener("click", basculer);
+        el.addEventListener("keydown", function (ev) {
+          if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); basculer(); }
+        });
       });
       sortie.addEventListener("input", function (ev) {
         if (ev.target === msm) {
@@ -1051,6 +1113,10 @@
       }
       main.querySelector(selecteur).focus();
     });
+    main.querySelectorAll('[data-form="sortie"] [data-f="antenna"]').forEach(function (el) {
+      var note = el.closest("section").querySelector("[data-note-nulle]");
+      if (note) { el.addEventListener("change", function () { note.hidden = el.value !== "null"; }); }
+    });
     on("essayer-caster", async function (b) {
       if (essaiCaster || envoi) return;
       var op = VR.pour(o, "essai-caster"), f = VR.lire(b.closest("section"));
@@ -1095,11 +1161,15 @@
         ch = { op: "caster_set", pipeline: q.id, host: (f.host || "").trim(), port: Number(f.port) || 2101, mountpoint: (f.mountpoint || "").trim(), version: Number(f.version) || 2,
           user: VR.txt(f.user), password: VR.txt(f.password), name: VR.txt(f.name), tls: f.tls === "1", drop_types: filtre.drop_types, keep_types: filtre.keep_types,
           antenna: f.antenna === "null" ? "null" : null };
+        poserEnvoi(ch, f, origine);
       } else if (kind === "serial") {
         ch = { op: "local_set", pipeline: q.id, kind: "serial", device: VR.txt(f.device), baud: Number(f.baud) || 38400 };
       } else {
         ch = { op: "local_set", pipeline: q.id, kind: kind, listen: VR.txt(f.listen), max_clients: Number(f.max_clients) || 8 };
-        if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
+        if (kind === "ntrip_caster") {
+          ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password);
+          poserEnvoi(ch, f, idx === null ? {} : q.outputs.find(function (x) { return x.index === Number(idx); }) || {});
+        }
       }
       if (idx === null && !ch.user) delete ch.user;
       if (idx !== null) {
@@ -1111,6 +1181,11 @@
       var soumise = saisieSortie, edition = ouvert, retour = VR.pour(o, "sortie");
       if (sortieInchangee(ancien, ch)) {
         VR.annoncer(retour, t.rienAChanger, "ok");
+        return;
+      }
+      // Adresse et point de montage d'abord : leur refus vient de la Station.
+      if (kind === "ntrip" && ch.host && ch.mountpoint && idx === null && !ch.password) {
+        VR.annoncer(retour, t.mdpManque, "err");
         return;
       }
       sauver([ch], function () {
