@@ -83,6 +83,7 @@
       reglerPosition: "Régler la position",
       portInvalide: "Le port du caster doit être compris entre 1 et 65535.",
       mdpManque: "Il manque le mot de passe de la source. Il est donné par le caster que vous ajoutez. Ce n’est pas celui de votre connexion à la Station.",
+      pcoNulle: function (v) { return "Cette antenne décale de " + v + " mm en hauteur la position envoyée aux casters en ADVNULLANTENNA. Si votre position vient d’un calcul fait avec ADVNULLANTENNA, videz le centre de phase L1."; },
       noteNulle: "Choix habituel de Centipède : la position déclarée part telle quelle. C’est juste si elle vient d’un calcul fait avec ADVNULLANTENNA. Sinon, renseignez le centre de phase L1 de l’antenne, pour éviter plusieurs centimètres d’erreur en hauteur.",
       raisonsCaster: { auth_refused: "Identifiants refusés.", not_found: "Point de montage introuvable.", conflict: "Point de montage déjà occupé.",
         timeout: "Le caster n'a pas répondu à temps.", network: "Le caster est injoignable.", caster_busy: "Un essai est déjà en cours." },
@@ -176,6 +177,7 @@
       reglerPosition: "Set the position",
       portInvalide: "The caster port must be between 1 and 65535.",
       mdpManque: "The source password is missing. It is given by the caster you are adding. It is not the one you use to sign in to the Station.",
+      pcoNulle: function (v) { return "This antenna shifts by " + v + " mm in height the position sent to the casters using ADVNULLANTENNA. If your position comes from a computation made with ADVNULLANTENNA, clear the L1 phase centre."; },
       noteNulle: "Usual choice for Centipède: the declared position is sent as it is. This is right if it comes from a computation made with ADVNULLANTENNA. Otherwise, enter the L1 phase centre of the antenna, to avoid an error of several centimetres in height.",
       raisonsCaster: { auth_refused: "Credentials refused.", not_found: "Mountpoint not found.", conflict: "Mountpoint already in use.",
         timeout: "The caster did not reply in time.", network: "The caster could not be reached.", caster_busy: "A test is already running." },
@@ -285,14 +287,20 @@
       var v = VR.val(k + key, reel), bad = err[k + key];
       return VR.fd({ label: label, value: v, k: k + key, hint: bad || hint, bad: !!bad, mod: VR.modifie(k + key, reel), attrs: cls || "" });
     };
+    // Centre de phase changé : il s'ajoute à la position déclarée des sorties en ADVNULLANTENNA.
+    var haut0 = pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg), haut = VR.lireNombre(VR.val(k + "pco_u", haut0));
+    var avis = VR.modifie(k + "pco_u", haut0) && Number.isFinite(haut) && haut !== 0 && st.has_position &&
+      (q.outputs || []).some(function (x) { return x.kind === "ntrip" && x.antenna === "null"; }) ?
+      '<p data-pco-nulle role="note" style="margin:14px 0 0;padding:10px 14px;border:1px solid var(--warn);border-radius:10px;font-size:14px;line-height:1.55;color:var(--ink)">' +
+        esc(t.pcoNulle(VR.num(haut, lg))) + "</p>" : "";
     return '<div class="fg fg3">' + [
       f("antenna", t.type, st.antenna || "", t.typeHint, ' list="antennes-igs" autocomplete="off"'),
       f("antenna_serial", t.serieAnt, st.antenna_serial || ""),
       f("antenna_height_m", t.hauteur, h0, t.hauteurHint(VR.modifie(k + "antenna_height_m", h0) && h0 !== "" ? h0 : null)),
       f("pco_n", t.pcoN, pco[0] === null || pco[0] === undefined ? "" : VR.num(pco[0], lg)),
       f("pco_e", t.pcoE, pco[1] === null || pco[1] === undefined ? "" : VR.num(pco[1], lg)),
-      f("pco_u", t.pcoU, pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg))
-    ].join("") + "</div>";
+      f("pco_u", t.pcoU, haut0)
+    ].join("") + "</div>" + avis;
   }
   function ligneSortie(t, d, q, o, premier) {
     var k = q.id + ":out" + o.index, on = String(VR.val(k, o.enabled !== false)) === "true";

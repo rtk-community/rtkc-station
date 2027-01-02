@@ -32,7 +32,7 @@ const canaux = { ntfy: null, email_to: 'a@essai.invalid', email_smtp: 'smtp://12
 // Ouvre une page, joue `geste`, rend les envois [chemin, corps]. `refus` : réponses en erreur, dans l'ordre
 // (une fonction : la Station applique le changement puis la réponse se perd). `porte.attend` : promesse qui
 // retient la réponse aux envois, pour agir à coup sûr pendant l'envoi.
-async function jouer(nav, page, langue, { positions = {}, notify = { channels: canaux }, refus = [], porte = {}, ecran = { width: 1280, height: 900 } } = {}, geste) {
+async function jouer(nav, page, langue, { positions = {}, sorties = [], antennes = null, notify = { channels: canaux }, refus = [], porte = {}, ecran = { width: 1280, height: 900 } } = {}, geste) {
   const ctx = await nav.newContext({ viewport: ecran, locale: langue });
   const envois = [];
   try {
@@ -42,8 +42,8 @@ async function jouer(nav, page, langue, { positions = {}, notify = { channels: c
     pr.setDefaultTimeout(4000);
     pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
     const pipelines = IDS.map((id) => ({ id, enabled: true, inputs: [{ kind: 'serial', device: '/dev/essai-' + id, baud: 115200, label: 'série' }],
-      station: { station_id: 12, has_position: !!positions[id], frame: positions[id] ? 'ITRF2020' : null }, outputs: [], secours: [], complete: [] }));
-    const lire = { '/api/settings': { station: { name: 'Essai', tagline: 'Titre' }, notify, pipelines, copies: [], journal: [], ports: [] },
+      station: { station_id: 12, has_position: !!positions[id], frame: positions[id] ? 'ITRF2020' : null }, outputs: sorties, secours: [], complete: [] }));
+    const lire = { '/api/antennes': antennes ? { fichier: { edition: 'igs20' } } : {}, '/api/antennes/liste': { antennes }, '/api/settings': { station: { name: 'Essai', tagline: 'Titre' }, notify, pipelines, copies: [], journal: [], ports: [] },
       '/api/login': { configured: true, logged_in: true }, '/api/vigie/settings': { code: 'ESSA', commune: 'Ici', pays: 'France' },
       '/api/position': { pipelines: IDS.map((id) => ({ id, declared: !!positions[id], llh: positions[id] === 'cachee' ? null : positions[id] || null, frame: positions[id] ? 'ITRF2020' : null, origin: null })) },
       '/api/status': { name: 'Essai', pipelines: IDS.map((id) => ({ id, outputs: [] })) },
@@ -222,6 +222,28 @@ async function position(nav) {
       eq(await focus(pr), 'position', 'Position au clavier : focus rendu au bouton, ' + re);
     }
   });
+  // Antenne choisie dans la liste de l'IGS : son centre de phase décale les sorties en ADVNULLANTENNA.
+  const sortie = (antenna) => [{ index: 0, kind: 'ntrip', enabled: true, host: 'caster.invalid', port: 2101, mountpoint: 'ESSAI', version: 2, antenna }];
+  for (const [langue, antenna, position, attendu] of [['fr', 'null', true, /décale de 90,5 mm en hauteur la position envoyée aux casters en ADVNULLANTENNA\. Si votre position vient d’un calcul fait avec ADVNULLANTENNA, videz le centre de phase L1\./],
+    ['en', 'null', true, /shifts by 90\.5 mm in height/], ['fr', 'declared', true, null], ['fr', 'null', false, null]]) {
+    const quoi = 'Antenne (' + [langue, antenna, position ? 'position déclarée' : 'sans position'].join(', ') + ') : ';
+    const envois = await jouer(nav, 'reglages.html', langue, { positions: position ? { [IDS[0]]: LLH } : {}, sorties: sortie(antenna), antennes: { 'ESSAI ANTENNE   NONE': [1, 2, 90.5] } }, async ({ main, calme }) => {
+      const avis = main.locator('[data-pco-nulle]');
+      eq(await avis.count(), 0, quoi + 'aucun avis sans changement');
+      const champ = main.locator('[data-k="' + IDS[0] + ':antenna"]');
+      await champ.fill('ESSAI ANTENNE   NONE');
+      await champ.blur();
+      await calme();
+      if (!attendu) { eq(await avis.count(), 0, quoi + 'aucun avis'); return; }
+      ok(attendu.test(await avis.innerText()), quoi + 'avis avant l\'enregistrement');
+      const haut = main.locator('[data-k="' + IDS[0] + ':pco_u"]');
+      await haut.fill('');
+      await haut.blur();
+      await calme();
+      eq(await avis.count(), 0, quoi + 'avis retiré une fois le centre de phase vidé');
+    });
+    eq(envois, [], quoi + 'rien n\'est envoyé');
+  }
 }
 
 async function station(nav) {

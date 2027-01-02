@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Antenne. La page prévient quand le centre de phase choisi décale la position envoyée aux casters en ADVNULLANTENNA.
 - Installation. Une nouvelle Station télécharge la liste des antennes de l’IGS, sauf refus (« n » ou `--antennes-igs non`). Une Station déjà installée garde son réglage.
 - Réglages de la Station. Le nom et le code court sont facultatifs : un nom vide s’enregistre.
 - Barre du haut. « Fonctions » s’appelle « Index », en simple contour, comme dans le hub.
