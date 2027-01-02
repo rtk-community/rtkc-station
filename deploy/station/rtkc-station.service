@@ -21,6 +21,9 @@ SupplementaryGroups=dialout systemd-journal
 Environment=STATION_CONFIG=/etc/rtkc-station/station.toml
 Environment=RUST_LOG=info
 Environment=STATION_BASE_DIR=/var/lib/rtkc-station
+# Calcul de la position : s'il manque de mémoire, le noyau l'arrête seul, pas la diffusion.
+OOMPolicy=continue
+Environment=STATION_OOM=continue
 # Lanceur des mises à jour A/B (contrat 17) : exécute bin/current si une version a été installée
 # par le hub, sinon le binaire ; revient en arrière si la nouvelle version ne confirme pas.
 ExecStart=/usr/local/libexec/rtkc/station-launcher.sh /usr/local/bin/@BIN@

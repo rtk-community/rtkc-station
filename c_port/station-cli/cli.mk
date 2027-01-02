@@ -142,7 +142,7 @@ fuzz-station-cli: $(SRFUZZ_UI)
 	@mkdir -p $(SCLBUILD)/fuzz
 	@set -e; for c in $(SCLFUZZ_CIBLES); do \
 	  k=$$(echo "$(SCLFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-cli/fuzz/fz_cli.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SCLLIBS) -lm -o $(SCLBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-cli/fuzz/fz_cli.c $(sort $(SRSRCS) $(SRXSRCS) $(SPFUZZ)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SCLLIBS) -lm -o $(SCLBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SCLBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SCLBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SCLBUILD)/fuzz/ -print_final_stats=1 $(SCLBUILD)/fuzz/corpus-$$c station-cli/fuzz/graines/$$c \

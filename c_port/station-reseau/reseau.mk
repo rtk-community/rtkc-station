@@ -334,6 +334,12 @@ banc-station-reseau: station-rust-reseau
 	$(SRBANC_LIM) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 	$(SRBANC_NOMS) $(CURDIR)/$(SRBUILD)/rtkc-station
 
+# Compteurs de télémétrie envoyés au hub sur réglage, contre de faux hubs sur la boucle locale.
+.PHONY: essai-diagnostic-hub
+essai-diagnostic-hub: station-reseau
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I -B station-reseau/banc/diagnostic_hub.py $(CURDIR)/$(BUILD)/rtkc-station
+
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
@@ -344,6 +350,7 @@ test-station-reseau: corpus-station-reseau
 	$(MAKE) -s essai-vigie-saisie
 	$(MAKE) -s essai-vigie-affichage
 	$(MAKE) -s essai-vigie-restauration
+	$(MAKE) -s BUILD=$(SRBUILD) essai-diagnostic-hub
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau
@@ -420,7 +427,7 @@ fuzz-ressources: $(SRVIGIE_C)
 fuzz-station-reseau: $(SRFUZZ_UI) fuzz-ressources
 	@mkdir -p $(SRBUILD)/fuzz
 	@set -e; k=0; for c in $(SRFUZZ_CIBLES); do \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS) $(SPFUZZ)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SRBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SRBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -print_final_stats=1 $(SRBUILD)/fuzz/corpus-$$c station-reseau/fuzz/graines/$$c \

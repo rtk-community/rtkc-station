@@ -1,17 +1,60 @@
 # Station C : position de la base calculée (`station-position/`)
 
 But : calculer la position de la base sur la Station, avec 24 h de ses mesures et des données précises
-publiques, sans hub. **Aujourd'hui, une commande lancée à la main**, sur des fichiers déjà là :
+publiques, sans hub. La page le lance ; la même commande peut se lancer à la main, sur des fichiers déjà là :
 
     rtkc-station --calculer-position <dossier>
 
 Elle lit `<dossier>/demande.json` et écrit `<dossier>/resultat.json`. Elle ne lit aucun réglage, n'ouvre
 aucune connexion et ne change rien à la Station. **Le calcul est à l'essai : son résultat est à lire
-seulement.** Pas encore de service, de téléchargement, d'API ni de page.
+seulement.**
 
 Propre à la Station C23, sans équivalent Rust. En-tête : `include/station/st_calcul.h`. Le calcul et la
 règle qui le juge sont les **sources communes au hub et à la Station**, `c_port/leve` : elles se corrigent
 au hub, et se recopient par `tools/socle_hub.py`.
+
+## Le service, l'API et la page
+
+`src/sp_service.c` (`include/station/st_service.h`) : au clic, la Station attend la journée de 24 h
+(sortie RINEX quotidienne à 30 s), télécharge les données précises (`sp_produits.c`, rien sans ce clic),
+lance la commande ci-dessous à part, puis fait vérifier le résultat par PRIDE PPP-AR s'il est installé et
+allumé (`sp_second.c` prépare ses fichiers, `station-pride` le lance). L'état est gardé dans
+`<dossier de la Station>/position/` (`sp_etat.c`). La diffusion passe avant : calcul arrêté et remis.
+
+| Route | Rôle |
+| --- | --- |
+| `GET /api/position/calcul` | état, résultat, contrôle ; coordonnées seulement avec la connexion |
+| `POST /api/position/calcul/lancer` | `{"pipeline","jour"?,"final"?,"antenne_en_place"?}` |
+| `POST /api/position/calcul/arreter` | `{}` |
+| `POST /api/position/calcul/pride` | `{"allume"}` : allumé d'origine |
+
+| `POST /api/position/calcul/appliquer` | `{"id","final"?,"antenne_immobile","confirm"?}` |
+| `POST /api/position/calcul/remettre` | `{"id"}` : l'ancienne position |
+
+La carte est dans Réglages (`vigie/calcul-position.js`). **Dans la version publiée, rien ne s'applique**
+(`ST_LEVE_NIVEAU` 3 : ni bouton ni route) tant que l'épreuve n'est pas réussie. `ST_PRIDE_EPROUVE`
+(0) va avec lui : les deux basculent ensemble après l'épreuve du seuil, sinon rien ne se construit.
+Le calcul demande `STATION_OOM=continue` (unité systemd) ; sans elle la page le dit.
+
+Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve.
+
+## Surveillance (`src/sp_veille.c`)
+
+Une seconde file du même service, dans `position/surveillance/`. La veille est mise de côté dans
+`extraits/` : un **extrait à 30 s compressé** (`sp_extrait.c`, environ 2 Mo par jour même si l'enregistrement
+est à 1 s), 30 jours et 200 Mo au plus, soumis à la réserve de carte pleine, pour survivre à la purge des
+enregistrements, puis calculée 14 jours
+plus tard avec les données définitives (2 jours avec les rapides). La suite (`suite.json`, 120 jours) repart de
+zéro quand l'antenne, sa hauteur ou le récepteur changent. Le calcul à la main lit le même extrait : tout enregistrement quotidien dont le pas divise 30 s convient. Un
+fichier Hatanaka de plus de 192 Mo décompressés n'est pas extrait.
+
+**Aucun mouvement n'est signalé** : les seuils sont
+dans `docs/pride/protocole-surveillance.md` et pas encore choisis. Rien n'est envoyé au hub. Volume mesuré le
+31/12/2026 : 6,0 Mo par jour (définitives, gzip), 29,2 Mo (rapides, non compressées), table d'antennes 7,8 Mo
+tous les 60 jours.
+
+Les fichiers enregistrés pendant un secours portent la marque `user.rtkc.voisine` (station) : leur journée
+n'est pas retenue. Pas encore fait : l'avis unique sur l'Accueil, la correction du mouvement des plaques.
 
 ## Ce que fait la commande
 
@@ -107,7 +150,16 @@ qui peut prendre beaucoup plus de temps.
 
 ## Essais
 
-`make test-station-position`, puis `normes-`, `asan-`, `valgrind-` et `fuzz-station-position`. La mémoire
+`make test-station-position` (dont `banc/service.py` : le service de bout en bout, fichiers fabriqués,
+serveur sur 127.0.0.1, faux calcul et faux PRIDE), puis `normes-`, `asan-`, `valgrind-` et `fuzz-station-position`. La mémoire
 bornée s'essaie seulement hors AddressSanitizer et valgrind, qui en demandent beaucoup eux-mêmes. Réponse
 attendue du calcul et sa provenance : `tests/ref/`. `banc/leve_seul.c` fabrique la journée simulée, et refait
 le calcul par les seules sources communes.
+
+## Envoi au hub (contrat 24)
+
+`src/sp_envoi.c` : la position appliquée (après le contrôle de position et la déclaration `reference-change`) et
+chaque journée de la surveillance, gardées dans `position/envoi.json` avec leur clé d'idempotence. Rien n'est
+créé tant que le calcul est à l'essai (`ST_LEVE_NIVEAU` > 2), et rien ne part sans appairage. Essais :
+`banc/envoi.py` (faux hub : hub d'avant, 429, 503, coupure, refus) et `banc/appliquer.py` (Station entière).
+La surveillance annonce toujours `not_enough` : les seuils de mouvement ne sont pas encore choisis.

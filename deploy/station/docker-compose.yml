@@ -28,6 +28,9 @@ services:
       - ./data:/var/lib/rtkc-station
     devices:
       - ${STATION_RECEIVER_DEVICE:-/dev/ttyACM0}:/dev/ttyGNSS
+    # Calcul de la position : à court de mémoire, le noyau arrête le calcul seul, pas la diffusion.
+    environment:
+      STATION_OOM: continue
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

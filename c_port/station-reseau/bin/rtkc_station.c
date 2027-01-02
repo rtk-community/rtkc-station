@@ -53,6 +53,7 @@
 #include "../../station/src/st_util.h"
 
 #include "station/st_pride.h"
+#include "station/st_service.h"
 #include "station/st_provenance.h"
 
 /* Édition d'origine de cette Station (lue par provenance(), au démarrage). */
@@ -535,6 +536,11 @@ int main(int argc, char **argv)
     /* `--calculer-position DOSSIER` (C seulement, station-position/README.md) : processus à part, sans
      * réglages ni réseau ; ses limites sont posées avant toute lecture. */
     if (argc == 3 && strcmp(argv[1], "--calculer-position") == 0) return st_calc_commande(argv[2]);
+    /* `--preparer-second DOSSIER <7 noms>` : processus à part qui prépare les fichiers de PRIDE. */
+    if (argc >= 3 && strcmp(argv[1], "--preparer-second") == 0) return st_second_commande(argc - 2, argv + 2);
+    /* `--extraire-journee SOURCE VERS [MIO]` : processus à part, extrait à 30 s d'une journée enregistrée. */
+    if ((argc == 4 || argc == 5) && strcmp(argv[1], "--extraire-journee") == 0)
+        return st_extrait_commande(argv[2], argv[3], argc == 5 ? strtoull(argv[4], nullptr, 10) << 20 : 0);
     st_secret_set_warn(secret_warn);
     /* Une seule Station, tout est pro d'origine : plus de mode simple/pro (st_edition_mode). */
     /* Mises à jour signées : une ancienne Master accepte aussi le programme publié en « station ». */

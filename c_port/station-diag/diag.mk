@@ -145,7 +145,7 @@ fuzz-station-diag: $(SDFUZZ_UI)
 	@mkdir -p $(SDBUILD)/fuzz
 	@set -e; for c in $(SDFUZZ_CIBLES); do \
 	  k=$$(echo "$(SDFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-diag/fuzz/fz_diag.c $(SRSRCS) $(SDFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SDLIBS) -lm -o $(SDBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-diag/fuzz/fz_diag.c $(SRSRCS) $(SPFUZZ) $(SDFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SDLIBS) -lm -o $(SDBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SDBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SDBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SDBUILD)/fuzz/ -print_final_stats=1 $(SDBUILD)/fuzz/corpus-$$c station-diag/fuzz/graines/$$c \
