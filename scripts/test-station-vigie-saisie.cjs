@@ -289,14 +289,14 @@ async function station(nav) {
     await dit(/nombre entier de secondes/);
   });
   eq(e, [], 'Alertes sans canal ou silence illisible : la page le dit, rien n\'est envoyé');
-  for (const [langue, rien, vide] of [['fr', /aucun changement/, /ne peut pas être vide/], ['en', /no change/, /cannot be empty/]]) {
+  for (const [langue, rien] of [['fr', /aucun changement/], ['en', /no change/]]) {
     for (const ou of ['end', 'center', 'start']) {
-      await jouer(nav, 'reglages-station.html', langue, { refus: ['refus un', 'refus deux', 'refus trois'], ecran: TELEPHONE }, async ({ main, dit }) => {
+      await jouer(nav, 'reglages-station.html', langue, { refus: ['refus sans nom', 'refus un', 'refus deux', 'refus trois'], ecran: TELEPHONE }, async ({ main, dit }) => {
         const toucher = async (ra) => { const b = main.locator('[data-ra="' + ra + '"]'); await placer(b, ou); await b.click(); };
         for (const ra of ['identite', 'alertes', 'canaux']) { await toucher(ra); await dit(rien); }
         await main.locator('[data-k="s:name"]').fill('');
         await toucher('identite');
-        await dit(vide);
+        await dit(/refus sans nom/); // le nom vide part à la Station
         await main.locator('[data-k="s:name"]').fill('Ferme');
         await toucher('identite');
         await dit(/refus un/);
@@ -308,6 +308,14 @@ async function station(nav) {
       });
     }
   }
+  // Nom et code court facultatifs : vides, ils s'enregistrent.
+  const sansNom = await jouer(nav, 'reglages-station.html', 'fr', {}, async ({ main, lire, dit }) => {
+    lire['/api/settings'].station.name = 'Ancien nom';
+    await main.locator('[data-k="s:name"]').fill('');
+    await main.locator('[data-ra="identite"]').click();
+    await dit(/Enregistré/);
+  });
+  eq(sansNom.map((x) => x[1].change), [{ op: 'station_name', name: '', tagline: null }], 'Identité : le nom vide est accepté');
   // Clavier : le focus reste sur le bouton, refusé ou accepté.
   // La seconde frappe arrive pendant l'envoi, la réponse étant retenue : elle ne renvoie rien.
   const porte = {};

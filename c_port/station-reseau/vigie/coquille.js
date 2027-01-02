@@ -304,8 +304,7 @@ var Vigie = (function () {
     });
   }
   function boutonFonctions(lg, attente) {
-    return '<button class="fonctions" type="button" aria-haspopup="dialog"' + (attente ? " disabled inert" : "") + ">" +
-      (lg === "fr" ? "Fonctions" : "Functions") + '</button>';
+    return '<button class="fonctions" type="button" aria-haspopup="dialog"' + (attente ? " disabled inert" : "") + ">" + 'Index</button>'; // même nom dans les deux langues, comme dans le hub
   }
 
   // Réutiliser les noms des onglets et la liste réelle des récepteurs. L'index
@@ -459,7 +458,7 @@ var Vigie = (function () {
   }
   function entete(lg) {
     var t = G[lg], d = etat.donnees || {}, al = alertes(d);
-    var nom = d.status && typeof d.status.name === "string" && d.status.name ? d.status.name : "—";
+    var nom = d.status && typeof d.status.name === "string" && d.status.name ? d.status.name : "Station"; // nom facultatif
     var code = d.vigie && typeof d.vigie.code === "string" && d.vigie.code ? d.vigie.code : "—";
     var jaune = ((d.status || {}).hub_notices || []).some(function (x) { return x.kind === "update" && x.level === "update"; });
     var pastille = al.length ? remplir(t.pastille, { N: esc(nombre(al.length, lg)), FOND: al.some(critique) ? "err" : "warn" }) : "";

@@ -37,12 +37,16 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       if (url.origin !== base || req.method() !== 'GET') { erreurs.push(req.method() + ' ' + url.pathname); return r.abort(); }
       return url.pathname.startsWith('/vigie/') ? r.continue() : r.fulfill({ json: donnees[url.pathname] || {} });
     });
-    const menu = p.getByRole('dialog', { name: 'Fonctions', exact: true });
-    const bouton = p.getByRole('button', { name: 'Fonctions', exact: true });
+    const menu = p.getByRole('dialog', { name: 'Index', exact: true });
+    const bouton = p.getByRole('button', { name: 'Index', exact: true });
     const ouvrir = async () => { await bouton.click(); await menu.waitFor(); };
     await p.goto(base + '/vigie/accueil.html');
     await p.locator('main h1').first().waitFor();
-    assert.equal(await bouton.count(), 1, 'bouton Fonctions accessible');
+    assert.equal(await bouton.count(), 1, 'bouton Index accessible');
+    await p.waitForFunction(() => { // après la transition des couleurs
+      const b = [...document.querySelectorAll('.fonctions')].find(e => e.offsetParent);
+      return b && getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(b).borderTopWidth === '1px';
+    });
     await ouvrir();
     const pages = await p.evaluate(() => VIGIE_PAGES);
     assert(!pages.includes('mise-en-route.html'), 'ancienne page retirée de la liste des fonctions');
@@ -50,7 +54,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     const regroupees = { 'systeme-programme.html': 'systeme-maj.html#programme', 'diagnostics-machine.html': 'systeme.html#materiel' };
     for (const nom of pages) {
       const cible = regroupees[nom] || nom;
-      assert(liens.includes(cible), cible + ' accessible depuis Fonctions');
+      assert(liens.includes(cible), cible + ' accessible depuis Index');
     }
     for (const nom of ['reglages-avance.html#ssr', 'flux-qualite.html#r3', 'flux-detail.html#r3',
       'systeme-entretien.html#r3', 'systeme-entretien.html#micro-r3', 'systeme-entretien.html#position-r3',

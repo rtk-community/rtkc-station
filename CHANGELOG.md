@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Réglages de la Station. Le nom et le code court sont facultatifs : un nom vide s’enregistre.
+- Barre du haut. « Fonctions » s’appelle « Index », en simple contour, comme dans le hub.
 - Réglages. ADVNULLANTENNA, le choix habituel de Centipède, est accepté sans le centre de phase de l’antenne : la page dit alors que la position part telle quelle. Un changement refusé dit pourquoi, et la page signale le mot de passe de la source absent.
 
 ## 1.0.0-rc.3 — 2 janvier 2027
