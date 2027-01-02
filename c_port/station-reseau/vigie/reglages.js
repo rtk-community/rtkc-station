@@ -587,7 +587,7 @@
       var rover = interrupteurEnvoi("rover_check", t.envRover, t.envRoverAide, x.rover_check);
       if (o) {
         champs += options;
-        complement = noteNulle + noteNulle + rover + messages(t, x);
+        complement = noteNulle + rover + messages(t, x);
       } else {
         complement = '<details class="types" data-options><summary>Options</summary><div class="fg fg2">' +
           options + "</div>" + noteNulle + rover + messages(t, x, true) + "</details>";
