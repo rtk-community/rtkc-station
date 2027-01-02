@@ -3,6 +3,11 @@
 
 ## À venir
 
+- Antenne. La page prévient quand le centre de phase choisi décale la position envoyée aux casters en ADVNULLANTENNA.
+- Installation. Une nouvelle Station télécharge la liste des antennes de l’IGS, sauf refus (« n » ou `--antennes-igs non`). Une Station déjà installée garde son réglage.
+- Réglages de la Station. Le nom et le code court sont facultatifs : un nom vide s’enregistre.
+- Barre du haut. « Fonctions » s’appelle « Index », en simple contour, comme dans le hub.
+- Réglages. ADVNULLANTENNA, le choix habituel de Centipède, est accepté sans le centre de phase de l’antenne : la page dit alors que la position part telle quelle. Un changement refusé dit pourquoi, et la page signale le mot de passe de la source absent.
 - Récepteurs. Sur une Station neuve, la recherche de vitesse continue après des octets illisibles si la Station peut vérifier que le port est libre.
 - Publication. Un contrôle hebdomadaire compare les bibliothèques liées à la Station aux versions Alpine sur les trois architectures.
 - Démarrage. Si le stockage ne s’écrit plus (lecture seule, ou disque plein avant la première préparation), la Station relance la version en service ; si le suivi de mise à jour est incomplet, le programme installé. Elle suspend alors les mises à jour et affiche une alerte critique.

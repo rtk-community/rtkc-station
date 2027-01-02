@@ -57,6 +57,64 @@ static bool est(const st_config *c, size_t p, size_t i, int kind, uint32_t jours
     return (int)o->kind == kind && o->keep_days == jours && st_output_enabled(o) == marche;
 }
 
+static void ecrire(const char *path, const char *texte)
+{
+    FILE *f = fopen(path, "w");
+    C_CHECK(f && fputs(texte, f) >= 0 && fclose(f) == 0, "station.toml de l'essai écrit");
+}
+
+/* Essaie `js` ; le message de refus dans *err (à libérer). */
+static int essayer(const char *path, const char *js, ge_ds *err)
+{
+    sj *v = sj_parse(js, strlen(js));
+    st_change ch;
+    bool ok = v && st_change_from_json(v, &ch);
+    sj_free(v);
+    if (!ok) return -9;
+    ge_ds b = {0}, w = {0};
+    int r = st_settings_rewrite(path, ST_MODE_AUTO, &ch, &b, &w, err);
+    st_change_free(&ch);
+    ge_ds_free(&b);
+    ge_ds_free(&w);
+    return r;
+}
+
+#define CHAINE_A                                                                                                       \
+    "[station]\nname = \"Essai\"\n\n[[pipeline]]\nid = \"a\"\n[[pipeline.input]]\nkind = \"tcp\"\n"                     \
+    "address = \"127.0.0.1:9001\"\n[pipeline.station]\n"
+#define CASTER_NUL                                                                                                     \
+    "{\"op\":\"caster_set\",\"pipeline\":\"a\",\"host\":\"caster.example.org\",\"port\":2101,\"mountpoint\":\"ESSAI\""  \
+    ",\"version\":1,\"password\":\"pw\",\"antenna\":\"null\"}"
+
+/* ADVNULLANTENNA avec une position déclarée, sans centre de phase : accepté (le comportement hérité,
+ * gardé pour la parité, refuse). Une configuration refusée l'est avec sa raison. */
+static void antenne_nulle(const char *path)
+{
+    static const char POSITION[] = CHAINE_A "llh = [45.0, 3.0, 400.0]\n", FAUX[] = CHAINE_A "station_id = 5000\n";
+    bool avant = st_mode_herite();
+    for (int herite = 1; herite >= 0; herite--) {
+        st_mode_herite_set(herite == 1);
+        ge_ds e = {0};
+        ecrire(path, FAUX);
+        C_CHECK(essayer(path, CASTER_NUL, &e) != 0 && e.s && strstr(e.s, "configuration modifiée refusée") &&
+                    (strstr(e.s, "station_id au-delà de 4095") != nullptr) == (herite == 0),
+                "configuration refusée : la raison est donnée");
+        size_t n = 0;
+        char *t = st_read_small(path, 1 << 20, &n);
+        C_CHECK(t && !strcmp(t, FAUX), "configuration refusée : station.toml inchangé");
+        free(t);
+        ge_ds_free(&e);
+        ecrire(path, POSITION);
+        C_CHECK((essayer(path, CASTER_NUL, &e) == 0) == (herite == 0), "ADVNULLANTENNA sans centre de phase : accepté");
+        ge_ds_free(&e);
+    }
+    st_mode_herite_set(avant);
+    size_t n = 0;
+    char *t = st_read_small(path, 1 << 20, &n);
+    C_CHECK(t && strstr(t, "antenna = \"null\"") && strstr(t, "ESSAI"), "ADVNULLANTENNA : sortie enregistrée");
+    free(t);
+}
+
 void run_c_enregistrement(void)
 {
     char d[] = "/tmp/st-enregistrement-XXXXXX", path[64];
@@ -116,5 +174,6 @@ void run_c_enregistrement(void)
     } else {
         C_CHECK(false, "reprise d'un enregistrement");
     }
+    antenne_nulle(path);
     th_rm_rf(d);
 }

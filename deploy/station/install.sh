@@ -57,7 +57,7 @@
 #                              500 Mo libres) ; il reste installable depuis la page
 #   --antennes-igs [oui|non]   liste des antennes de l'IGS : téléchargement du fichier d'antennes
 #                              (igs20.atx) par la Station ; sans cette option, l'installateur le
-#                              demande (défaut : non, aucun contact extérieur) ; avec --yes : non.
+#                              demande (défaut : oui) ; avec --yes : oui. « non » : aucun contact
 #                              Réglage gardé dans /etc/rtkc-station/antennes.toml (Station C)
 #   --antennes-adresse <url>   adresse du fichier d'antennes (http:// ou https://, défaut
 #                              https://files.igs.org/pub/station/general/igs20.atx)
@@ -1216,9 +1216,9 @@ install -m 0755 "$TMP/$BIN" "/usr/local/bin/$BIN"
 
 # Liste des antennes de l'IGS (Station C, c_port/station-antennes/README.md) : réglage écrit dans
 # $ETC/antennes.toml, une seule fois (une réinstallation garde le réglage en place, modifiable
-# ensuite dans Réglages › Station). Éteint par défaut : aucun contact extérieur sans « oui ».
+# ensuite dans Réglages › Station). Allumé par défaut ; « non » : aucun contact extérieur.
 antennes_igs() {
-  local f="$ETC/antennes.toml" r="" adresse="${ANT_ADRESSE:-$ANT_DEFAUT}" oui=false
+  local f="$ETC/antennes.toml" r="" adresse="${ANT_ADRESSE:-$ANT_DEFAUT}" oui=true
   if [ -e "$f" ] || [ -L "$f" ]; then
     say "liste des antennes de l'IGS : réglage déjà en place gardé ($f)"; return 0
   fi
@@ -1232,11 +1232,11 @@ antennes_igs() {
         echo "Liste des antennes de l'IGS (International GNSS Service) : la Station peut télécharger"
         echo "le fichier d'antennes de l'IGS pour proposer les noms d'antennes dans ses réglages."
         echo "  adresse : $adresse"
-        echo "  Sans téléchargement, le nom de l'antenne se saisit à la main ; on peut l'allumer plus"
-        echo "  tard dans Réglages › Station › Liste des antennes de l'IGS."
-        printf 'Télécharger la liste des antennes de l'"'"'IGS ? [o/N] '
+        echo "  Sans téléchargement, le nom de l'antenne se saisit à la main ; on peut le changer"
+        echo "  plus tard dans Réglages › Station › Liste des antennes de l'IGS."
+        printf 'Télécharger la liste des antennes de l'"'"'IGS ? [O/n] '
         if read -r r <"$TTY" 2>/dev/null; then
-          case "$r" in o|O|oui|OUI|y|Y|yes) oui=true ;; esac
+          case "$r" in n|N|non|NON|no) oui=false ;; esac
         else
           echo
         fi

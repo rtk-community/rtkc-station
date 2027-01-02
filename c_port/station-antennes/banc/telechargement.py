@@ -509,15 +509,16 @@ def main():
     verifie('antennes.toml' in journal, 'antennes.toml illisible signalé au journal')
     # 13. Installateur (deploy/station/install.sh) : question, défaut non ; fichier relu par la Station.
     defaut = 'https://files.igs.org/pub/station/general/igs20.atx'
-    for i, (nom, kw) in enumerate([('Entrée', {'reponse': '\n'}), ('pas de clavier', {}),
-                                    ('--yes', {'oui': True}), ('« n »', {'reponse': 'n\n'}),
+    for i, (nom, kw) in enumerate([('Entrée', {'reponse': '\n'}), ('pas de clavier', {}), ('--yes', {'oui': True}),
+                                    ('« n »', {'reponse': 'n\n'}), ('« non »', {'reponse': 'non\n'}),
                                     ('--antennes-igs non', {'choix': 'non', 'reponse': 'o\n'})]):
+        voulu = 'true' if i < 3 else 'false'
         e = os.path.join(RACINE, f'inst-{i}')
         os.makedirs(e)
         r = installateur(e, **kw)
         with open(os.path.join(e, 'antennes.toml')) as f:
             t = f.read()
-        verifie(r.returncode == 0 and 'telechargement = false\n' in t and f'adresse = "{defaut}"\n' in t,
+        verifie(r.returncode == 0 and f'telechargement = {voulu}\n' in t and f'adresse = "{defaut}"\n' in t,
                 f'installateur {nom} : {r.stdout}{r.stderr} {t}')
         verifie(oct(os.stat(os.path.join(e, 'antennes.toml')).st_mode & 0o777) == '0o640', f'installateur {nom} : droits')
     # « o » avec une adresse locale : la Station lit le réglage et télécharge au démarrage.

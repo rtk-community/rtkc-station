@@ -114,7 +114,7 @@ sudo bash install.sh --version 1.0.0-rc.3
   à compiler. Le numéro est obligatoire tant qu'il n'y a pas de version définitive ; il est aussi dans
   l'adresse du script, car chaque version s'installe avec le sien.
 - Il demande si la Station peut télécharger la liste des antennes de l'IGS (réponse par défaut :
-  non).
+  oui).
 - Il pose un pare-feu, puis demande si votre accès marche toujours. Ouvrez une deuxième session
   SSH, puis **répondez `o`** : avec « Entrée » ou sans réponse en 2 minutes, le pare-feu est
   retiré. `--sans-pare-feu` pour s'en passer.
@@ -161,8 +161,8 @@ complet dans [`LICENSE`](LICENSE). Les composants d'autres projets sont listés 
 dans [`THIRD_PARTY.md`](THIRD_PARTY.md) ; les dépendances de la version Rust de référence dans
 [`docs/tiers-rust.md`](docs/tiers-rust.md).
 
-La Station n'embarque aucune donnée de l'IGS (International GNSS Service). Si vous l'allumez
-(éteint par défaut), elle télécharge le fichier des antennes `igs20.atx` de l'IGS pour la liste
+La Station n'embarque aucune donnée de l'IGS (International GNSS Service). Par défaut, une
+nouvelle installation télécharge le fichier des antennes `igs20.atx` de l'IGS pour la liste
 des antennes de la page de réglage ; sinon le nom de l'antenne se saisit à la main. Citation
 recommandée par l'IGS :
 

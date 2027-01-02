@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Lire le diagnostic assisté
 
-Ouvrir **Fonctions › Diagnostic assisté**. Si un problème est repéré à l’accueil, son bandeau mène directement au bilan. Le lien **Voir les mesures** ouvre la page qui permet de vérifier une piste. Les contrôles et les conseils ne commandent aucun appareil.
+Ouvrir **Index › Diagnostic assisté**. Si un problème est repéré à l’accueil, son bandeau mène directement au bilan. Le lien **Voir les mesures** ouvre la page qui permet de vérifier une piste. Les contrôles et les conseils ne commandent aucun appareil.
 
 ## Par où commencer
 

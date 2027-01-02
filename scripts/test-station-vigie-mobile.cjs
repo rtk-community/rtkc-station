@@ -90,7 +90,7 @@ async function navigation(nav, largeur, theme, nombre) {
   for (const fichier of [...pages, 'connexion.html']) {
     if (fichier !== 'accueil.html' || !page.url().endsWith('/accueil.html')) await page.goto(base + '/vigie/' + fichier);
     const diagnostic = fichier + ' ' + format;
-    const bouton = bloc.getByRole('button', { name: 'Fonctions', exact: true });
+    const bouton = bloc.getByRole('button', { name: 'Index', exact: true });
     await bouton.waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await bloc.locator('.app').first().evaluate(el => el.classList.contains('light')), theme === 'light', diagnostic);
@@ -98,7 +98,7 @@ async function navigation(nav, largeur, theme, nombre) {
     if (fichier === 'accueil.html') assert.equal(await bloc.locator('.rxc[data-rx]').count(), nombre, diagnostic);
     await largeurUtile(bloc, '.tabs, .tabs a, .fonctions, .subs, .subs a, .rx, .rxc', diagnostic);
     await bouton.click();
-    const index = page.getByRole('dialog', { name: 'Fonctions', exact: true });
+    const index = page.getByRole('dialog', { name: 'Index', exact: true });
     await index.locator('a[href="accueil.html"]').waitFor();
     await largeurUtile(index, '.index-barre, .index-groupes, .index-groupes a', diagnostic + ' index');
     assert.deepEqual(erreurs, [], diagnostic + ' ' + erreurs.join(', '));

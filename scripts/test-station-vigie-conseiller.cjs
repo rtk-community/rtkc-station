@@ -77,7 +77,7 @@ async function verifier(nav, lg, largeur) {
   await main.waitFor();
   assert.equal(await resume.getAttribute('href'), cible);
   assert.equal(await p.locator('#balise-indue').count(), 0);
-  await p.getByRole('button', { name: fr ? 'Fonctions' : 'Functions', exact: true }).click();
+  await p.getByRole('button', { name: 'Index', exact: true }).click();
   await p.locator('dialog.index-fonctions a[href="' + cible + '"]').click();
   await verifierSection();
   const signal = await carte('signal', 'major', /dB/i);
