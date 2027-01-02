@@ -59,9 +59,9 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    puis lancez-le :
 
    ```bash
-   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
    less install.sh
-   sudo bash install.sh --version 1.0.0-rc.2
+   sudo bash install.sh --version 1.0.0-rc.3
    ```
 
    Le numéro est dans l'adresse du script et après `--version` : chaque version s'installe avec
@@ -69,8 +69,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    (voir « Adresse de téléchargement », plus bas).
 
    Le script télécharge le paquet publié pour votre machine, dont il vérifie la signature et
-   l'empreinte. L'outil du pare-feu est dans ce paquet (la 1.0.0-rc.2 le télécharge
-   encore, puis vérifie son empreinte). Il crée un compte système `rtkc` sans
+   l'empreinte. L'outil du pare-feu est dans ce paquet. Il crée un compte système `rtkc` sans
    privilège, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
@@ -84,12 +83,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    ou à l’adresse IP du Pi, port 8080. Si votre réseau donne des adresses IPv6 publiques,
    utilisez l’adresse IPv4.
 
-   **Avec la 1.0.0-rc.2 installée à l’étape 4**, entrez le code donné par le script en fin
-   d’installation. L’assistant de cette version vous guide pour le récepteur, la position et le
-   caster. Utilisez l’adresse IP ou un nom en `.local`. La reprise d’un fichier depuis la page
-   et les étapes ci-dessous concernent la version de développement.
-
-8. **Version de développement.** L’Accueil et tous les menus s’ouvrent directement.
+8. **Premier démarrage.** L’Accueil et tous les menus s’ouvrent directement, sans code.
    Si vous avez un fichier de la Station ou un `settings.conf` de RTKBase, choisissez
    **J’ai déjà un fichier de réglages** puis vérifiez l’aperçu avant de restaurer
    ([guide](sauvegarde-station.md)). Pour une installation sans sauvegarde, branchez un
@@ -107,7 +101,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    Vérifiez la position avant de choisir **Régler un caster**. Une position approximative
    transmise par le récepteur peut décaler les rovers de plusieurs mètres.
 
-9. **Protégez la page avant tout accès extérieur.** Dans la version de développement, un
+9. **Protégez la page avant tout accès extérieur.** Un
    appareil du réseau local fait les réglages courants tant qu’aucun mot de passe n’est choisi. Le mot de
    passe est demandé, ou choisi, au moment d’un geste protégé : mises à jour, réglage ou firmware d’un récepteur, sauvegarde
    avec les mots de passe, restauration, remise à zéro, liaison à un hub. Dans **Système › Machine › Mots de passe**, choisissez
@@ -122,7 +116,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 10. **Gardez vos réglages** : Système › Sauvegardes, « Télécharger mes réglages »
     ([guide](sauvegarde-station.md)).
 
-**Récepteur neuf, version de développement.** Si le récepteur envoie seulement sa
+**Récepteur neuf.** Si le récepteur envoie seulement sa
 position (NMEA), utilisez **Régler le récepteur** sur l’Accueil. La Station écoute sans
 envoyer de commande avant votre clic. Au clic, la page demande le mot de passe, ou propose
 de le choisir. Lisez d’abord l’avertissement si le récepteur est
@@ -135,9 +129,9 @@ Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.
 
 **Adresse de téléchargement.** Les versions sont prises sur la page des publications fixée dans le
 script (`RTKC_RELEASES_URL`) : <https://github.com/rtk-community/rtkc-station/releases>. La
-version candidate à prendre est la 1.0.0-rc.2. Il n'y a pas encore de version définitive : sans
+version candidate à prendre est la 1.0.0-rc.3. Il n'y a pas encore de version définitive : sans
 numéro, le script ne trouve rien ; il faut donner celui de la version candidate
-(`--version 1.0.0-rc.2`). Deux autres voies restent possibles : `--from-source`
+(`--version 1.0.0-rc.3`). Deux autres voies restent possibles : `--from-source`
 (construction de la Station C sur place : gcc 14 ou clang 18, donc Raspberry Pi OS fondé sur
 Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
 `deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
@@ -149,7 +143,7 @@ neuve, donnez ce fichier à la Station au premier écran (« J'ai déjà un fich
 changer de carte :
 
 ```bash
-sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase
+sudo bash install.sh --version 1.0.0-rc.3 --replace-rtkbase
 ```
 
 1. Le script reprend la configuration de RTKBase (port du récepteur, position, antenne, casters
@@ -247,7 +241,7 @@ Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
 - **Relais vers la page du récepteur** : ouvert seulement à la demande, refermé au bout de
   30 minutes.
 - **SNMP** : seulement s'il est réglé.
-- **Protection du réseau local dans la version de développement**. L’option **Demander un mot de
+- **Protection du réseau local à partir de la 1.0.0-rc.3**. L’option **Demander un mot de
   passe aussi sur le réseau local** se règle dans **Système › Machine**. Sans elle, un appareil du
   réseau local peut regarder ; tout changement demande le mot de passe dès qu’il est choisi.
 

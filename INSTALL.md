@@ -16,9 +16,9 @@ OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh --version 1.0.0-rc.2
+sudo bash install.sh --version 1.0.0-rc.3
 ```
 
 La première ligne prend `install.sh` dans le dépôt, à l'étiquette de la version installée : chaque
@@ -29,10 +29,7 @@ ensuite le programme depuis la page des publications (« Releases ») de ce dép
 trouve rien ; c'est pourquoi la commande donne le numéro de la version candidate.
 
 Depuis un appareil du même réseau, ouvrez `http://<adresse de la machine>:8080`.
-Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande un code. Le script l'affiche
-à la fin et vous pouvez le retrouver avec `sudo journalctl -u rtkc-station`.
-
-La version de développement ouvre directement l'Accueil, même sans récepteur. Branchez
+La **1.0.0-rc.3** ouvre directement l'Accueil, sans code et même sans récepteur. Branchez
 un récepteur USB ou choisissez « J'ai déjà un fichier de réglages ». La Station peut ajouter
 le premier récepteur et enregistrer ses mesures. Vous décidez de la position et de la diffusion.
 Sur un réseau local de confiance, l'accès direct est libre par défaut. Dans Système › Machine,
@@ -41,8 +38,7 @@ vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi 
 Le script télécharge le programme, un fichier statique, et vérifie son empreinte SHA-256. Il
 crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
 `/var/lib/rtkc-station`, et un service systemd durci. Il pose aussi un pare-feu de la machine : son
-outil est livré dans le paquet signé, jamais téléchargé à part (la 1.0.0-rc.2, elle, le télécharge
-encore et vérifie son empreinte). S'il manque ou s'il est différent, l'installation s'arrête avant
+outil est livré dans le paquet signé, jamais téléchargé à part. S'il manque ou s'il est différent, l'installation s'arrête avant
 de toucher au système.
 
 | Option | Effet |
@@ -105,9 +101,9 @@ For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
 less install.sh            # read it before running it
-sudo bash install.sh --version 1.0.0-rc.2
+sudo bash install.sh --version 1.0.0-rc.3
 ```
 
 The first line takes `install.sh` from the repository, at the tag of the version being installed: each version
@@ -117,11 +113,8 @@ program from the releases page of this repository,
 `RTKC_RELEASES_URL` variable). There is no final release yet: without `--version` the script finds
 nothing, which is why the command gives the release candidate's number.
 
-Open `http://<machine address>:8080` on the same network. **1.0.0-rc.2**, installed by the
-command above, uses a wizard. Its code appears at the end of the installation and in the
-journal (`sudo journalctl -u rtkc-station`).
-
-The development version opens Home even without a receiver. Plug in a USB receiver or
+Open `http://<machine address>:8080` on the same network.
+**1.0.0-rc.3** opens Home directly, without a code and even without a receiver. Plug in a USB receiver or
 restore a settings file. The Station can add the first receiver and record observations.
 You choose the position and where to send corrections. Direct access on a trusted local
 network is open by default. In System › Machine you can set a password for remote access
@@ -130,8 +123,7 @@ and also require it on your local network.
 The script downloads the program, a static file, and checks its SHA-256 hash. It creates the
 `rtkc` system account, the `/etc/rtkc-station` and `/var/lib/rtkc-station` folders,
 and a hardened systemd service. It also sets up a firewall on the machine: its tool ships in
-the signed package and is never downloaded separately (1.0.0-rc.2 still downloads it and checks its
-hash). If it is missing or different, the installation stops before touching the system.
+the signed package and is never downloaded separately. If it is missing or different, the installation stops before touching the system.
 
 | Option | Effect |
 | --- | --- |

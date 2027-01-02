@@ -82,15 +82,16 @@ comparée, au bit près, à une version de référence en Rust figée ([`oracle/
 qui sert seulement aux essais et n'est jamais livrée. Les essais tournent sur une seule machine,
 avec de faux récepteurs, de faux casters et un faux hub sur 127.0.0.1.
 
-**Version candidate actuelle : 1.0.0-rc.2**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.2.md)).
-Elle remplace la 1.0.0-rc.1 et corrige des défauts importants. Ses paquets sont signés ; la façon de
+**Version candidate actuelle : 1.0.0-rc.3**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.3.md)).
+Elle remplace la 1.0.0-rc.2. Ses paquets sont signés ; la façon de
 les vérifier est dans [docs/publication.md](docs/publication.md).
 
-**Il n'y a pas encore de version définitive.** Pour passer de la 1.0.0-rc.1 à la 1.0.0-rc.2, suivez
-les notes de version.
+**Il n'y a pas encore de version définitive.** Pour passer à la 1.0.0-rc.3, suivez les notes de
+version.
 
 **Installation vue sur une vraie machine** : Raspberry Pi 5 sous Armbian (Debian 13), 1.0.0-rc.2 en
 ligne avec `--sans-pare-feu` ; le service tourne et la page répond. Aucun récepteur n'y était branché.
+La 1.0.0-rc.3 n'a pas encore été essayée sur du vrai matériel.
 
 ## Installation
 
@@ -104,9 +105,9 @@ sudo apt update && sudo apt install -y curl openssl python3
 Puis installez la version candidate :
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
 less install.sh                                   # le lire avant de le lancer
-sudo bash install.sh --version 1.0.0-rc.2
+sudo bash install.sh --version 1.0.0-rc.3
 ```
 
 - Le script télécharge le paquet de votre machine, **vérifie sa signature** et l'installe ; rien n'est
@@ -121,10 +122,7 @@ sudo bash install.sh --version 1.0.0-rc.2
   et un service systemd durci. Toutes les options : `bash install.sh --help`.
 
 Depuis un appareil du même réseau, ouvrez `http://<adresse de la machine>:8080`.
-Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande un code. Le script l'affiche
-à la fin et vous pouvez le retrouver avec `sudo journalctl -u rtkc-station`.
-
-La version de développement ouvre directement l'Accueil, même sans récepteur. Branchez
+La **1.0.0-rc.3** ouvre directement l'Accueil, sans code et même sans récepteur. Branchez
 un récepteur USB ou choisissez « J'ai déjà un fichier de réglages ». La Station peut ajouter
 le premier récepteur et enregistrer ses mesures. Vous décidez de la position et de la diffusion.
 Sur un réseau local de confiance, l'accès direct est libre par défaut. Dans Système › Machine,
@@ -133,7 +131,7 @@ vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi 
 **Mettre à jour** : relancez ces commandes avec le nouveau numéro aux deux endroits et vos options
 (`--sans-pare-feu` par exemple). Les réglages sont gardés.
 
-**Remplacer RTKBase** : `sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase` ; pour y
+**Remplacer RTKBase** : `sudo bash install.sh --version 1.0.0-rc.3 --replace-rtkbase` ; pour y
 revenir : `sudo bash install.sh --rollback`. Si le récepteur n'envoie pas encore du RTCM 3 (par
 exemple le format brut d'Unicore), la reprise s'arrête et RTKBase reste en service.
 

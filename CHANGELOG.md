@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Guides d'installation. Les commandes installent la 1.0.0-rc.3, et le premier démarrage décrit est le sien : plus de code à saisir sur le réseau local.
+
 ## 1.0.0-rc.3 — 2 janvier 2027
 
 Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la

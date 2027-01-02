@@ -20,7 +20,7 @@
     confirmation ;
   - la Station n'envoie aucune commande au récepteur sans que vous l'ayez demandé et confirmé ;
   - les mises à jour venues du hub sont éteintes à l'appairage tant que vous ne les autorisez pas.
-- **Accès local dans la version de développement.** Une Station neuve n’a pas de mot de passe
+- **Accès local à partir de la 1.0.0-rc.3.** Une Station neuve n’a pas de mot de passe
   d’origine. Tant qu’aucun n’est choisi, un appareil relié directement au réseau local lit les pages
   et fait les réglages courants ; les pages le rappellent. Réservez ce réseau aux personnes de
   confiance et choisissez un mot de passe. La protection de lecture déjà réglée par `[api] user`
@@ -83,7 +83,7 @@
     local outputs from the local network; automatic rollback after 2 minutes without confirmation;
   - the Station sends no command to the receiver unless you asked for it and confirmed it;
   - updates from the hub are off at pairing until you allow them.
-- **Local access in the development version.** A new Station has no default password. Until one is
+- **Local access from 1.0.0-rc.3 on.** A new Station has no default password. Until one is
   chosen, a device connected directly to the local network can read the pages and change everyday
   settings; the pages say so. Use a trusted network and choose a password. Existing read protection
   set by `[api] user` stays in effect.
