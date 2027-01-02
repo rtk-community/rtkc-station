@@ -74,7 +74,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    privilège, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
-   défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
+   défaut : **oui** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
 
 6. **Confirmez le pare-feu** : ouvrez une deuxième session SSH, puis répondez « o ». Sans réponse
    en 2 minutes, il est retiré tout seul. Si la connexion par nom est lente,
