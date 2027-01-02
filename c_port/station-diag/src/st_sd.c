@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "station/st_agents.h"
+#include "station/st_update.h"
 #include "station/st_backup.h"
 #include "station/st_diag_run.h"
 #include "station/st_horloge.h"
@@ -567,6 +568,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
     st_place_etat *place = s->shared && st_shared_place(s->shared) ? keep(k, calloc(1, sizeof *place)) : nullptr;
     if (place) st_place_lire(st_shared_place(s->shared), place);
     if (place && place->connu && place->niveau != ST_PLACE_BIEN) o->place = place;
+    o->maj = st_upd_suspension();
     st_secours_cond sc[2];
     for (size_t j = 0, n = st_secours_conditions(sc); j < n; j++) {
         if (strcmp(sc[j].key, "config") != 0) continue;

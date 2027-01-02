@@ -328,6 +328,29 @@ En cas d'échec d'une tâche : la relancer (« Re-run jobs »), ou lancer le flu
 l'étiquette. Si un brouillon existe déjà pour cette étiquette, le flux refuse de l'écraser : le
 supprimer d'abord (paragraphe 6).
 
+### Surveiller les versions entre deux publications
+
+Le flux **Versions des bibliothèques de la Station** compare chaque mardi à
+5 h 37 UTC les versions de `c_port/station-paquet/licences/versions.tsv` aux
+index Alpine des trois architectures. Il reprend l’image épinglée et le dépôt
+de la construction. On peut le déclencher à la main dans Actions ou lancer
+`python3 -I tools/veille_paquet.py` sur un poste avec Docker. Sur une demande
+de fusion, seuls les essais avec des index fabriqués sont lancés.
+
+Si le flux échoue, lire le nom de la bibliothèque et l’architecture. Vérifier
+la version disponible et suivre la procédure de mise à jour des licences du
+§ 4, puis refaire la construction à blanc. Un index qui ne répond pas est
+redemandé trois fois, puis annoncé « index indisponible », à part des écarts de
+version : rétablir son accès et relancer la veille. Le flux ne publie aucun paquet.
+
+La comparaison porte sur les versions amont figurant dans le tableau.
+Elle ne détecte pas une révision Alpine seule (`-rN`) et ne remplace pas
+la lecture des avis des mainteneurs. Les programmes déjà installés conservent
+les bibliothèques liées lors de leur construction. Pour une correction grave
+applicable à la Station, l’objectif proposé est de mettre à disposition un
+paquet signé sous 48 heures après la disponibilité des paquets corrigés,
+une fois les vérifications de publication réussies.
+
 ## 5. Vérifier un paquet téléchargé
 
 Chaque version porte trois sortes de fichiers : les paquets, `SHA256SUMS` (l'empreinte de chaque

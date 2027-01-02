@@ -217,6 +217,7 @@ var Vigie = (function () {
     "pilier.ecart": ["The measured position is drifting from the declared position", "Broadcasting continues.", "Check the antenna mount, then the declared position"],
     "pilier.saut": ["The antenna has moved suddenly", "Broadcasting continues with the declared position.", "Check the antenna mount, then the declared position"],
     "config.refusee": ["Settings refused", "The Station is not running with station.toml.", "See the box at the top of the page"],
+    "maj.suspendue": ["Updates suspended", "Check the disk or the last installation, then restart the Station.", "Streaming continues"],
     "place.pause": ["Recordings paused: disk almost full", "Streaming continues. The recordings will resume on their own when there is space again."],
     "place.absent": ["Recordings paused: disk missing", "Streaming continues, and nothing is written in its place. Reconnect the disk."],
     "place.muet": ["Recordings disk not responding", "Broadcasting continues, and the measurements are waiting in memory. If the disk stays away for long, the newest measurements will be lost. Check the disk and its cable."],

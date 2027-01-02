@@ -80,6 +80,16 @@ run_selected() {
   exec "$@"
 }
 
+# Sous verrou, un marqueur ordinaire incomplet interdit tout choix de version et toute
+# écriture. Le programme installé est celui qui a démarré le lanceur.
+repli() {
+  export STATION_SERVICE_DEGRADE="$1"
+  log "$2. Programme installé lancé, mises à jour suspendues."
+  shift 2
+  run_selected "$INSTALLED" "$@"
+  exit 78
+}
+
 retained_target() {
   if [ "$1" = "$CURRENT_NAME" ] && [ "$CURRENT_FD" != - ]; then
     printf '/proc/self/fd/%s' "$CURRENT_FD"
@@ -194,7 +204,7 @@ json_get() { # fichier clé : valeurs déjà analysées, jamais grep sur du JSON
   printf '%s' "$value"
 }
 if [ -e "$BIN/pending.json" ] || [ -L "$BIN/pending.json" ]; then
-  parse_pending || { log "marqueur JSON invalide ou ambigu"; exit 78; }
+  parse_pending || repli en_attente "Marqueur de mise à jour incomplet" "$@"
 fi
 
 rollback() { # raison
@@ -221,6 +231,19 @@ rollback() { # raison
   fi
   sync -- "$history" "$HISTORY" "$BIN" || exit 78
 }
+
+prev_sha=""
+if [ -e "$BIN/installed.sha256" ] || [ -L "$BIN/installed.sha256" ]; then
+  prev_sha=$(read_metadata "$BIN/installed.sha256") || { log "empreinte installée illisible"; exit 78; }
+  if [[ ! "$prev_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    # Sans version posée ni mise à jour en attente, elle ne protège rien : elle est réécrite plus bas.
+    if [ -L "$BIN/current" ] || [ -f "$BIN/pending.json" ]; then
+      repli empreinte "Empreinte installée invalide" "$@"
+    fi
+    log "empreinte installée invalide : réécrite"
+    prev_sha=""
+  fi
+fi
 
 # Disque plein : aucun marqueur ne peut s'écrire, et la diffusion ne doit pas s'arrêter pour cela. Rien
 # n'est changé. Une mise à jour en attente est essayée si la place revient avant MAX_AGE_S ; après, elle est
@@ -254,11 +277,6 @@ if [ -r "$INSTALLED" ] && command -v sha256sum >/dev/null 2>&1; then
   [[ "$inst_sha" =~ ^[0-9a-f]{64}$ ]] || {
     log "empreinte calculée invalide"; exit 78;
   }
-  prev_sha=""
-  if [ -e "$BIN/installed.sha256" ] || [ -L "$BIN/installed.sha256" ]; then
-    prev_sha=$(read_metadata "$BIN/installed.sha256") || { log "empreinte installée illisible"; exit 78; }
-    [[ "$prev_sha" =~ ^[0-9a-f]{64}$ ]] || { log "empreinte installée invalide"; exit 78; }
-  fi
   if [ -n "$prev_sha" ] && [ "$inst_sha" != "$prev_sha" ] && [ -L "$BIN/current" ] && [ ! -f "$BIN/pending.json" ]; then
     log "binaire installé changé (image ou install.sh) : il remplace la version du hub $(readlink "$BIN/current")"
     payload=$(printf '{"replaced": "%s", "at_utc": "%s"}' "$(readlink "$BIN/current")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")

@@ -8,6 +8,10 @@ test-maj-confirmation: $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 
 # La même chose avec le programme entier et le lanceur, à la vraie heure (cinq minutes) : jouée une fois,
 # avec test-station-majour.
-.PHONY: essai-maj-confirmation
+.PHONY: essai-maj-confirmation essai-lanceur-repli
 essai-maj-confirmation: $(BUILD)/rtkc-station
 	$(SCLSANS) python3 -I station/controle/maj-confirmation.py "$<"
+	$(MAKE) -s BUILD=$(BUILD) essai-lanceur-repli
+
+essai-lanceur-repli: $(BUILD)/rtkc-station
+	$(SCLSANS) unshare --mount --propagation private python3 -I station/controle/lanceur-repli.py "$<"

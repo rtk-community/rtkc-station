@@ -3,6 +3,9 @@
 
 ## À venir
 
+- Récepteurs. Sur une Station neuve, la recherche de vitesse continue après des octets illisibles si la Station peut vérifier que le port est libre.
+- Publication. Un contrôle hebdomadaire compare les bibliothèques liées à la Station aux versions Alpine sur les trois architectures.
+- Démarrage. Si le stockage ne s’écrit plus (lecture seule, ou disque plein avant la première préparation), la Station relance la version en service ; si le suivi de mise à jour est incomplet, le programme installé. Elle suspend alors les mises à jour et affiche une alerte critique.
 - Position de la base. Dans Réglages, la Station peut calculer sa position avec 24 h de mesures et la faire vérifier par PRIDE PPP-AR (facultatif). « PRIDE d’accord » veut dire que les deux calculs sont d’accord à 1 cm à plat et 2 cm en hauteur ; PRIDE ne voit pas une erreur de modèle ou de hauteur d’antenne. Le calcul est à l’essai : son résultat est à lire seulement, rien n’est appliqué.
 
 - Surveillance de la position (éteinte d’origine tant que le calcul est à l’essai) : la Station met de côté les mesures de chaque journée, recalcule la position quand les données précises sont publiées et garde la suite. Elle n’envoie rien et ne signale pas encore de mouvement.
