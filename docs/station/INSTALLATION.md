@@ -7,9 +7,9 @@ Zero et Zero W, en `armv6l`), PC, serveur, Debian, Ubuntu, Raspberry Pi OS, Armb
 ## 1. Installation neuve
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh --version 1.0.0-rc.2
+sudo bash install.sh --version 1.0.0-rc.3
 ```
 
 Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
@@ -17,11 +17,9 @@ commande donne donc le numéro de la version candidate publiée. Il est aussi da
 chaque version s'installe avec le sien.
 
 Ouvrez `http://<adresse de la machine>:8080` sur le même réseau, avec l'adresse IP
-ou un nom en `.local`. Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande
-un code affiché à la fin de l'installation et dans `sudo journalctl -u rtkc-station`.
-Cette version ne propose pas encore la reprise d'un fichier depuis la page.
+ou un nom en `.local`. La **1.0.0-rc.3** s'ouvre sans code sur le réseau local.
 
-### Premier démarrage de la version de développement
+### Premier démarrage
 
 L'Accueil et tous les menus sont disponibles même sans récepteur. « J'ai déjà un fichier
 de réglages » ouvre un aperçu d'un fichier de Station ou d'un `settings.conf` de RTKBase
@@ -189,8 +187,7 @@ pose aussi le pare-feu de la machine. Son outil est livré dans le paquet signé
 téléchargé à part : avec `--binary`, l'installation se fait donc sans Internet, en gardant
 `rtkc-pare-feu` à côté du script, qui vérifie son empreinte SHA-256. `nftables` et
 `python3` doivent déjà être sur la machine : sans `nftables`, la Station s'installe, mais le script prévient que le pare-feu n'est pas posé. Un outil absent ou différent
-arrête l'installation avant qu'elle ne touche au système. La 1.0.0-rc.2 télécharge encore cet outil et
-vérifie son empreinte.
+arrête l'installation avant qu'elle ne touche au système.
 Il crée le compte système `rtkc` (groupe `dialout`, rien d'autre), les dossiers
 `/etc/rtkc-station` (configuration, mots de passe en `secrets/`, mode 0600) et
 `/var/lib/rtkc-station`, et le service `rtkc-station` durci (système de fichiers en
@@ -236,7 +233,7 @@ le reprend au premier écran, « J'ai déjà un fichier de réglages ». Sur la 
 carte :
 
 ```sh
-sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase
+sudo bash install.sh --version 1.0.0-rc.3 --replace-rtkbase
 ```
 
 Le numéro est nécessaire tant qu'il n'y a pas de version définitive (§ 1).

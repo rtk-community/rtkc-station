@@ -40,8 +40,8 @@ tried on hardware**.
 
 **Experimental.** The Station is written in **C23** and checked bit for bit against a frozen
 Rust reference version ([`oracle/`](oracle/README.md)) that is used for tests only and never
-shipped. **The current release candidate is 1.0.0-rc.2, for testing** (it replaces 1.0.0-rc.1;
-[release notes, with an English summary](docs/notes-de-version/1.0.0-rc.2.md)); its packages are
+shipped. **The current release candidate is 1.0.0-rc.3, for testing** (it replaces 1.0.0-rc.2;
+[release notes, with an English summary](docs/notes-de-version/1.0.0-rc.3.md)); its packages are
 signed. **There is no final release yet.**
 
 ## Installation
@@ -50,9 +50,9 @@ On a Linux machine with systemd (Raspberry Pi, PC, server; Debian, Ubuntu, Raspb
 Armbian…) with Internet access, `curl`, `openssl` 3 and `python3`:
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.3/deploy/station/install.sh
 less install.sh                                   # read it before running it
-sudo bash install.sh --version 1.0.0-rc.2
+sudo bash install.sh --version 1.0.0-rc.3
 ```
 
 The script downloads the package for your machine and **checks its signature**; there is nothing to
@@ -62,11 +62,8 @@ firewall, then asks whether your access still works: open a second SSH session, 
 `o`** (yes); pressing Enter, or no answer within 2 minutes, removes it. Use `--sans-pare-feu` to
 skip the firewall.
 
-Open `http://<machine address>:8080` on the same network. **1.0.0-rc.2**, installed by the
-command above, uses a wizard. Its code appears at the end of the installation and in the
-journal (`sudo journalctl -u rtkc-station`).
-
-The development version opens Home even without a receiver. Plug in a USB receiver or
+Open `http://<machine address>:8080` on the same network.
+**1.0.0-rc.3** opens Home directly, without a code and even without a receiver. Plug in a USB receiver or
 restore a settings file. The Station can add the first receiver and record observations.
 Recording can be stopped and resumed under **Settings → Recording** without interrupting the corrections.
 You choose the position and where to send corrections. Direct access on a trusted local

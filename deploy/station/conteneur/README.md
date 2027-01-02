@@ -37,7 +37,7 @@ changé de port ou si le conteneur est arrêté.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
    et `STATION_RECEIVERS` d'après `--list`.
 5. Lancer `sh start-station.sh` et ouvrir `http://<pi>:8080` sur un réseau de confiance.
-   Dans la version de développement, l’Accueil s’ouvre directement. Une Station neuve
+   À partir de la 1.0.0-rc.3, l’Accueil s’ouvre directement. Une Station neuve
    écoute le port série partagé sous `/dev/ttyGNSS`. Dès que le récepteur fournit des
    mesures, elle l’ajoute et démarre l’enregistrement quotidien. En TCP, choisir
    **Ajouter à la main**. Voir [l’installation et le retour à une ancienne image](../../../docs/station/INSTALLATION.md#docker-et-retour-à-une-ancienne-version).
